@@ -30,7 +30,6 @@ warnings.filterwarnings('ignore', category=Pandas4Warning)
 
 import pandas as pd
 import re
-import pandas_datareader.data as pdd
 import numpy as np
 from glob import glob
 import configparser
@@ -246,18 +245,27 @@ class GUTILS:
         if not path.exists():
             path.mkdir(parents=True, exist_ok=True)
 
-        for fg in ('VIXCLS', 'VXDCLS', 'VXNCLS'):
-            fg_data = pdd.DataReader(fg, 'fred', start='1/1/2010')
-            if not fg_data.empty:
-                #Save for checking for accuracy
-                fg_data.dropna(how='all').to_csv(path / f'{fg}_fear_gauge.csv')
+        #Volatility indices from Yahoo Finance (CBOE VIX, VXD, VXN)
+        #Saved in the same format as the earlier FRED files (DATE,<name>) for checking for accuracy
+        for fg, fg_symbol in (('VIXCLS', '^VIX'), ('VXDCLS', '^VXD'), ('VXNCLS', '^VXN')):
+            try:
+                fg_data = yf.Ticker(fg_symbol).history(period='max', interval='1d', actions=True, auto_adjust=True)
+            except Exception as e:
+                print(f'ERROR getting {fg_symbol} fear gauge: {e}')
+                continue
 
-        sp500_fg_ticker = yf.Ticker('^VIX')
-        sp500_fg = sp500_fg_ticker.history(period = 'max', interval='1d', actions=True, auto_adjust=True)
-        if (len(sp500_fg)):
-            sp500_fg.to_csv(path / 'SP500_fear_gauge.csv')
-        else:
-            print('ERROR getting S&P500 fear gauge')
+            if (len(fg_data) == 0):
+                print(f'ERROR getting {fg_symbol} fear gauge')
+                continue
+
+            if (fg_symbol == '^VIX'):
+                #Full VIX history is used as the S&P500 fear gauge
+                fg_data.to_csv(path / 'SP500_fear_gauge.csv')
+
+            fg_close = fg_data['Close'].dropna()
+            fg_close.index = fg_close.index.strftime('%Y-%m-%d')
+            fg_close.index.name = 'DATE'
+            fg_close[fg_close.index >= '2010-01-01'].rename(fg).to_csv(path / f'{fg}_fear_gauge.csv')
 
     def get_sp500_list(self):
 
@@ -462,13 +470,9 @@ class GUTILS:
         path = get_tickers_dir()
 
         try:
-            #SP500 closing data (apparently, start and end defaults aren't working)
-            #Specify a start to get more data
-            sp500_closing_data = pdd.DataReader('SP500', 'fred', start='1/1/2010')
-            sp500_closing_data.rename({'SP500': 'Close'}, axis='columns').dropna().to_csv(path / 'SP500/SP500_history_fred.csv')
-
-            #Get full data for analysis from Yahoo Finance
-            gsh.get_sp500_history(path / 'SP500');
+            #Get full S&P500 (^GSPC) data from Yahoo Finance
+            #Used for analysis and as benchmark for actual S&P500 returns
+            gsh.get_sp500_history(path / 'SP500')
         except:
             print('Get SP500 closing data failed')
 
@@ -482,9 +486,14 @@ class GUTILS:
         path = get_tickers_dir()
 
         try:
-            #SP500 closing data from FRED
-            sp500_closing_data = pd.read_csv(path / 'SP500/SP500_history_fred.csv')
-            sp500_closing_data = sp500_closing_data.set_index('DATE')
+            #SP500 (^GSPC) closing data from Yahoo Finance; index by date only (drop time and timezone)
+            #Read once per instance as backtesting calls this for every sell transaction
+            sp500_closing_data = getattr(self, 'sp500_closing_data', None)
+            if sp500_closing_data is None:
+                sp500_closing_data = pd.read_csv(path / 'SP500/SP500_history.csv', usecols=['Date', 'Close'])
+                sp500_closing_data['Date'] = sp500_closing_data['Date'].str.split(' ').str[0]
+                sp500_closing_data = sp500_closing_data.set_index('Date')
+                self.sp500_closing_data = sp500_closing_data
             try:
                 start_val = sp500_closing_data.Close[start_date]
             except:

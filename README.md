@@ -49,7 +49,6 @@ All tools take a watchlist as input. A sample is provided in [sample_watchlist.c
 - The following packages (installed automatically with `pip install gammath-spot`):
   - numpy
   - pandas
-  - pandas_datareader
   - yfinance
   - scikit-learn
   - matplotlib
