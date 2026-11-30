@@ -22,7 +22,6 @@ import warnings
 from pandas.errors import Pandas4Warning
 warnings.filterwarnings('ignore', category=Pandas4Warning)
 
-import yfinance as yf
 from pathlib import Path
 try:
     from gammath_spot import gammath_get_stocks_summary as gss
@@ -32,6 +31,7 @@ try:
 #    from gammath_spot import gammath_get_stcktwts as ggstw
 #    from gammath_spot import gammath_get_stocks_calendar as gsc
     from gammath_spot import gammath_utils as gut
+    from gammath_spot import gammath_data_provider as gdp
 #    from gammath_spot import bardgen_stock_news as bgsn
 except:
     import gammath_get_stocks_summary as gss
@@ -41,12 +41,13 @@ except:
 #    import gammath_get_stcktwts as ggstw
 #    import gammath_get_stocks_calendar as gsc
     import gammath_utils as gut
+    import gammath_data_provider as gdp
 #    import bardgen_stock_news as bgsn
 
 class GSD:
-    def get_stocks_data(self, tsymbol):
+    def get_stocks_data(self, tsymbol, provider=None):
 
-        #Get data for stock ticker symbol from the internet
+        #Get data for stock ticker symbol from the data provider (default: Yahoo Finance)
 
         if (len(tsymbol) == 0):
             raise ValueError('Invalid ticker symbol')
@@ -57,29 +58,25 @@ class GSD:
         if not path.exists():
             path.mkdir(parents=True, exist_ok=True)
 
-        try:
-            #Create Yahoo finance ticker handle
-            ticker = yf.Ticker(tsymbol)
-        except:
-            print(f'\nERROR: Failed to create Yahoo ticker handle for {tsymbol}')
-            raise RuntimeError('Failed to create Yahoo ticker handle')
+        if provider is None:
+            provider = gdp.get_default_provider()
 
         try:
             #Get stock info
-            gss.get_ticker_summary(tsymbol, ticker, path)
+            gss.get_ticker_summary(tsymbol, provider, path)
 
         except ValueError:
             print(f'Error while getting stock summary for {tsymbol}')
 
         try:
             #Get stock financials
-            gsf.get_ticker_financials(tsymbol, ticker, path)
+            gsf.get_ticker_financials(tsymbol, provider, path)
         except ValueError:
             print(f'Error while getting stock financial data for {tsymbol}')
 
         try:
             #Get stock options data [NOTE: This is very slow]
-            gso.get_options_data(tsymbol, ticker, path)
+            gso.get_options_data(tsymbol, provider, path)
         except ValueError:
             print(f'Error while getting stock options data for {tsymbol}')
         except RuntimeError:
@@ -87,7 +84,7 @@ class GSD:
 
         try:
             #Get stock history
-            result = gsh.get_ticker_history(tsymbol, ticker, path)
+            result = gsh.get_ticker_history(tsymbol, provider, path)
         except ValueError:
             print(f'\nError while getting ticker price history for {tsymbol}')
         except RuntimeError:
@@ -100,5 +97,6 @@ class GSD:
 #        except:
 #            print(f'\nCould not get stock news headlines for {tsymbol}')
 
-        del ticker
+        #Release per-symbol provider resources
+        provider.release(tsymbol)
         return

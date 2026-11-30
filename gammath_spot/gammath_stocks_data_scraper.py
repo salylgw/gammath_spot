@@ -33,13 +33,17 @@ import threading, queue
 try:
     from gammath_spot import gammath_get_stocks_data as ggsd
     from gammath_spot import gammath_utils as gut
+    from gammath_spot import gammath_data_provider as gdp
 except:
     import gammath_get_stocks_data as ggsd
     import gammath_utils as gut
+    import gammath_data_provider as gdp
 import sys
 import pandas as pd
 
-def run_scraper(sf_name, info_queue):
+def run_scraper(sf_name, info_queue, provider=None):
+    #provider: gammath_data_provider.DataProvider instance to get the data from (default: Yahoo Finance)
+    #The output files are in the same format irrespective of the provider
     #Read the watchlist
     try:
         watch_list = pd.read_csv(sf_name)
@@ -49,6 +53,9 @@ def run_scraper(sf_name, info_queue):
         gut.send_msg_to_gui_if_thread(info_queue, 'Scraper', 0)
         return
 
+    if provider is None:
+        provider = gdp.get_default_provider()
+
     print('\nStart Time: ', time.strftime('%x %X'), '\n')
 
     try:
@@ -56,13 +63,13 @@ def run_scraper(sf_name, info_queue):
         gutils = gut.GUTILS()
 
         #Fetch fear gauge
-        gutils.get_fg()
+        gutils.get_fg(provider)
 
         #Fetch and save S&P500 list.
-        gutils.get_sp500_list()
+        gutils.get_sp500_list(provider)
 
         #Fetch S&P500 closing data.
-        gutils.get_sp500_closing_data()
+        gutils.get_sp500_closing_data(provider)
 
         #Set the start method for launching parallel processes
         #Python 3.8 onwards 'spawn' is the default method for MacOS and is supported on Linux and Windows
@@ -93,7 +100,7 @@ def run_scraper(sf_name, info_queue):
             for i in range(start_index, end_index):
                 sym = watch_list['Symbol'][i].strip()
                 gsd_instances.append(ggsd.GSD())
-                proc_handles.append(mp.Process(target=gsd_instances[i].get_stocks_data, args=(f'{sym}',)))
+                proc_handles.append(mp.Process(target=gsd_instances[i].get_stocks_data, args=(f'{sym}', provider,)))
                 proc_handles[i].start()
 
                 max_tickers -= 1
@@ -153,8 +160,8 @@ class GSCRAPER:
     def __init__(self):
         self.scraper_thread = None
 
-    def launch_scraper_thread(self, watchlist, info_queue):
-        self.scraper_thread = threading.Thread(name='Scraper_main_thread', target=run_scraper, args=(watchlist,info_queue,))
+    def launch_scraper_thread(self, watchlist, info_queue, provider=None):
+        self.scraper_thread = threading.Thread(name='Scraper_main_thread', target=run_scraper, args=(watchlist,info_queue,provider,))
         self.scraper_thread.start()
 
     def scraper_thread_is_alive(self):

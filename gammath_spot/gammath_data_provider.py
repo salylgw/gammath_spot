@@ -1,0 +1,216 @@
+# Author: Salyl Bhagwat, Gammath Works
+# Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works
+# All Rights Reserved
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+__author__ = 'Salyl Bhagwat'
+__copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
+
+#Market data providers for the scraper.
+#
+#A provider only fetches data and returns it as pandas objects. It never writes files.
+#The gammath_get_stocks_* modules (and GUTILS) own all file handling (caching, incremental
+#history updates, file names) and normalize every provider's output via gammath_data_standardizer
+#so that the files under tickers/ have the same format irrespective of the data source.
+#
+#To use a different data source, subclass DataProvider and pass an instance to
+#gammath_stocks_data_scraper.run_scraper() (or GSCRAPER.launch_scraper_thread()).
+#
+#Provider requirements:
+#  - Instances must be picklable: the scraper runs one process per ticker (spawn start method)
+#    and the provider is pickled into each process. Keep only plain configuration (e.g. API keys)
+#    as state and create network sessions/handles lazily.
+#  - Return data in the shapes documented on each method below. Raise an exception (or return
+#    None/empty where documented) when data is unavailable.
+
+import warnings
+from pandas.errors import Pandas4Warning
+warnings.filterwarnings('ignore', category=Pandas4Warning)
+
+from io import StringIO
+import pandas as pd
+import requests
+
+#Logical index names used by the scraper; each provider maps them to its own symbols
+INDEX_SP500 = 'SP500'   #S&P500 index
+INDEX_VIX = 'VIX'       #CBOE S&P500 volatility index
+INDEX_VXD = 'VXD'       #CBOE DJIA volatility index
+INDEX_VXN = 'VXN'       #CBOE NASDAQ-100 volatility index
+
+class DataProvider:
+    """
+    Base class for market data providers. See module comments for requirements.
+    """
+
+    #Default source for the S&P500 constituents list
+    SP500_LIST_URL = 'https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv'
+
+    def get_history(self, tsymbol, start=None):
+        """
+        Daily price history for a stock, adjusted for splits and dividends.
+
+        start: None for maximum available history, else 'YYYY-MM-DD' (inclusive).
+
+        Returns DataFrame indexed by date (DatetimeIndex; tz-aware or naive in US/Eastern market time)
+        with columns Open, High, Low, Close, Volume and optionally Dividends, Stock Splits
+        (filled with 0 if not provided). Extra columns are kept after these.
+        """
+        raise NotImplementedError
+
+    def get_index_history(self, index_name, start=None):
+        """
+        Daily history for one of the INDEX_* logical names. Same format as get_history().
+        """
+        raise NotImplementedError
+
+    def get_summary(self, tsymbol):
+        """
+        Returns dict with (any subset of) keys: trailingPE, forwardPE, shortRatio, pegRatio, currentRatio,
+        quickRatio, beta, heldPercentInstitutions, heldPercentInsiders, priceToBook, state, country.
+        Missing keys are saved as 0 (or '' for state/country). Holdings are fractions (0.66 = 66%).
+        """
+        raise NotImplementedError
+
+    def get_option_expiries(self, tsymbol):
+        """
+        Returns list of option expiry dates as 'YYYY-MM-DD' strings, nearest first. Empty if no options.
+        """
+        return []
+
+    def get_option_chain(self, tsymbol, expiry):
+        """
+        Returns (calls, puts) DataFrames for the expiry; each must have at least strike and openInterest columns.
+        """
+        raise NotImplementedError
+
+    def get_quarterly_balance_sheet(self, tsymbol):
+        """
+        Optional. Returns DataFrame (line items as rows, quarter dates as columns) or None if not supported.
+        """
+        return None
+
+    def get_quarterly_cash_flow(self, tsymbol):
+        """
+        Optional. Same format as get_quarterly_balance_sheet().
+        """
+        return None
+
+    def get_quarterly_financials(self, tsymbol):
+        """
+        Optional. Quarterly income statement. Same format as get_quarterly_balance_sheet().
+        """
+        return None
+
+    def get_sp500_constituents(self, cache_token=None):
+        """
+        S&P500 constituents list.
+
+        cache_token: token returned by a previous call (e.g. HTTP ETag) or None. It may have been issued by a
+        different provider, so a provider that does not support or recognize it should ignore it and return the list.
+
+        Returns (df, new_cache_token). df is None if the list is unchanged since cache_token was issued,
+        else a DataFrame with at least Symbol and GICS Sector columns.
+        Default implementation fetches the list from GitHub; providers may override.
+        """
+        headers = {}
+        if cache_token:
+            #Check if file unchanged by using etag
+            headers['If-None-Match'] = cache_token
+
+        response = requests.get(self.SP500_LIST_URL, headers=headers, timeout=30)
+        if response.status_code == 304:
+            return None, cache_token
+
+        response.raise_for_status()
+
+        return pd.read_csv(StringIO(response.text)), response.headers.get('ETag')
+
+    def release(self, tsymbol):
+        """
+        Release any per-symbol resources once the scraper is done with tsymbol.
+        """
+        return
+
+class YahooProvider(DataProvider):
+    """
+    Yahoo Finance data provider (via yfinance). Default provider.
+    """
+
+    INDEX_SYMBOLS = {INDEX_SP500: '^GSPC', INDEX_VIX: '^VIX', INDEX_VXD: '^VXD', INDEX_VXN: '^VXN'}
+
+    def __init__(self):
+        self._tickers = {}
+
+    def __getstate__(self):
+        #yfinance handles are not sent to other processes; they are recreated on demand
+        state = self.__dict__.copy()
+        state['_tickers'] = {}
+        return state
+
+    def _ticker(self, symbol):
+        ticker = self._tickers.get(symbol)
+        if ticker is None:
+            import yfinance as yf
+            try:
+                ticker = yf.Ticker(symbol)
+            except Exception as e:
+                raise RuntimeError(f'Failed to create Yahoo ticker handle for {symbol}') from e
+            self._tickers[symbol] = ticker
+        return ticker
+
+    def _history(self, symbol, start):
+        ticker = self._ticker(symbol)
+        if start is None:
+            #Get maximum stock history using max-period
+            return ticker.history(period='max', interval='1d', actions=True, auto_adjust=True)
+        return ticker.history(start=start, interval='1d', actions=True, auto_adjust=True)
+
+    def get_history(self, tsymbol, start=None):
+        return self._history(tsymbol, start)
+
+    def get_index_history(self, index_name, start=None):
+        try:
+            symbol = self.INDEX_SYMBOLS[index_name]
+        except KeyError:
+            raise ValueError(f'Unknown index {index_name}')
+        history = self._history(symbol, start)
+        self.release(symbol)
+        return history
+
+    def get_summary(self, tsymbol):
+        return self._ticker(tsymbol).info
+
+    def get_option_expiries(self, tsymbol):
+        return list(self._ticker(tsymbol).options)
+
+    def get_option_chain(self, tsymbol, expiry):
+        options = self._ticker(tsymbol).option_chain(expiry)
+        return options.calls, options.puts
+
+    def get_quarterly_balance_sheet(self, tsymbol):
+        return self._ticker(tsymbol).quarterly_balancesheet
+
+    def get_quarterly_cash_flow(self, tsymbol):
+        return self._ticker(tsymbol).quarterly_cashflow
+
+    def get_quarterly_financials(self, tsymbol):
+        return self._ticker(tsymbol).quarterly_financials
+
+    def release(self, tsymbol):
+        self._tickers.pop(tsymbol, None)
+
+def get_default_provider():
+    return YahooProvider()
+

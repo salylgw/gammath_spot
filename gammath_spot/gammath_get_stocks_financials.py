@@ -22,7 +22,6 @@ import warnings
 from pandas.errors import Pandas4Warning
 warnings.filterwarnings('ignore', category=Pandas4Warning)
 
-import yfinance as yf
 from pathlib import Path
 import pandas as pd
 import os
@@ -31,7 +30,7 @@ try:
 except:
     import gammath_utils as gut
 
-def get_ticker_financials(tsymbol, ticker, path):
+def get_ticker_financials(tsymbol, provider, path):
 
     if (len(tsymbol) == 0):
         raise ValueError('Invalid symbol')
@@ -101,8 +100,9 @@ def get_ticker_financials(tsymbol, ticker, path):
 
         if not qbs_dont_need_fetch:
             try:
-                stock_balance_sheet = ticker.quarterly_balancesheet
-                if (len(stock_balance_sheet) > 0):
+                #Optional data; providers return None if not supported
+                stock_balance_sheet = provider.get_quarterly_balance_sheet(tsymbol)
+                if (stock_balance_sheet is not None) and (len(stock_balance_sheet) > 0):
                     #Save the data for reference and processing
                     stock_balance_sheet.to_csv(path / f'{tsymbol}_qbs.csv')
             except:
@@ -110,8 +110,9 @@ def get_ticker_financials(tsymbol, ticker, path):
 
         if not qcf_dont_need_fetch:
             try:
-                stock_cash_flow = ticker.quarterly_cashflow
-                if (len(stock_cash_flow) > 0):
+                #Optional data; providers return None if not supported
+                stock_cash_flow = provider.get_quarterly_cash_flow(tsymbol)
+                if (stock_cash_flow is not None) and (len(stock_cash_flow) > 0):
                     #Save the data for reference and processing
                     stock_cash_flow.to_csv(path / f'{tsymbol}_qcf.csv')
             except:
@@ -129,8 +130,9 @@ def get_ticker_financials(tsymbol, ticker, path):
 
         if not qf_dont_need_fetch:
             try:
-                stock_financials = ticker.quarterly_financials
-                if (len(stock_financials) > 0):
+                #Optional data; providers return None if not supported
+                stock_financials = provider.get_quarterly_financials(tsymbol)
+                if (stock_financials is not None) and (len(stock_financials) > 0):
                     #Save the data for reference and processing
                     stock_financials.to_csv(path / f'{tsymbol}_qf.csv')
             except:

@@ -22,7 +22,6 @@ import warnings
 from pandas.errors import Pandas4Warning
 warnings.filterwarnings('ignore', category=Pandas4Warning)
 
-import yfinance as yf
 from pathlib import Path
 import pandas as pd
 import os
@@ -30,10 +29,12 @@ import os
 
 try:
     from gammath_spot import gammath_utils as gut
+    from gammath_spot import gammath_data_standardizer as gds
 except:
     import gammath_utils as gut
+    import gammath_data_standardizer as gds
 
-def get_ticker_summary(tsymbol, ticker, path):
+def get_ticker_summary(tsymbol, provider, path):
 
     #Get stock info summary from the internet
 
@@ -54,84 +55,16 @@ def get_ticker_summary(tsymbol, ticker, path):
         return
     else:
         try:
-            stock_summary = ticker.info
+            stock_summary = provider.get_summary(tsymbol)
         except:
             raise ValueError('Stock summary not found')
 
-    #Extract the items of interest
-    #trailingPE
-    #forwardPE
-    #shortRatio
-    #pegRatio
-    #currentRatio
-    #quickRatio
-    #beta
-    #heldPercentInstitutions
-    #heldPercentInsiders
-    #priceToBook
-    #state
-    #country
-
+    #Extract the items of interest in a source-independent format
+    #(missing numeric items are saved as 0 and missing state/country as empty string)
     try:
-        trailingPE = stock_summary['trailingPE']
+        df = gds.normalize_summary(stock_summary, tsymbol)
     except:
-        trailingPE = 0
-
-    try:
-        forwardPE = stock_summary['forwardPE']
-    except:
-        forwardPE = 0
-
-    try:
-        shortRatio = stock_summary['shortRatio']
-    except:
-        shortRatio = 0
-
-    try:
-        pegRatio = stock_summary['pegRatio']
-    except:
-        pegRatio = 0
-
-    try:
-        currentRatio = stock_summary['currentRatio']
-    except:
-        currentRatio = 0
-
-    try:
-        quickRatio = stock_summary['quickRatio']
-    except:
-        quickRatio = 0
-
-    try:
-        beta = stock_summary['beta']
-    except:
-        beta = 0
-
-    try:
-        heldPercentInstitutions = stock_summary['heldPercentInstitutions']
-    except:
-        heldPercentInstitutions = 0
-    try:
-        heldPercentInsiders = stock_summary['heldPercentInsiders']
-    except:
-        heldPercentInsiders = 0
-
-    try:
-        pbr = stock_summary['priceToBook']
-    except:
-        pbr = 0
-
-    try:
-        state = stock_summary['state']
-    except:
-        state = ''
-
-    try:
-        country = stock_summary['country']
-    except:
-        country = ''
-
-    df = pd.DataFrame({'trailingPE': trailingPE, 'forwardPE': forwardPE, 'shortRatio': shortRatio, 'pegRatio': pegRatio, 'currentRatio': currentRatio, 'quickRatio': quickRatio, 'beta': beta, 'heldPercentInstitutions': heldPercentInstitutions, 'heldPercentInsiders': heldPercentInsiders, 'priceToBook': pbr, 'state': state, 'country': country}, index=range(1))
+        raise ValueError('Stock summary not found')
 
     if not path.exists():
         path.mkdir(parents=True, exist_ok=True)

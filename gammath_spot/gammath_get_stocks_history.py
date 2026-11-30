@@ -22,17 +22,30 @@ import warnings
 from pandas.errors import Pandas4Warning
 warnings.filterwarnings('ignore', category=Pandas4Warning)
 
-import yfinance as yf
 import pandas as pd
 from pathlib import Path
 
 try:
     from gammath_spot import gammath_utils as gut
+    from gammath_spot import gammath_data_standardizer as gds
+    from gammath_spot import gammath_data_provider as gdp
 except:
     import gammath_utils as gut
+    import gammath_data_standardizer as gds
+    import gammath_data_provider as gdp
 
 
-def get_ticker_history(tsymbol, ticker, path):
+def fetch_history(tsymbol, provider, start, index_name):
+    #Get the history from the provider and bring it into the source-independent format
+    if (index_name is None):
+        history = provider.get_history(tsymbol, start=start)
+    else:
+        history = provider.get_index_history(index_name, start=start)
+
+    return gds.normalize_history(history, tsymbol)
+
+def get_ticker_history(tsymbol, provider, path, index_name=None):
+    #index_name: one of gammath_data_provider.INDEX_* to get index history (saved as tsymbol) instead of stock history
 
     if (len(tsymbol) == 0):
         raise ValueError('Invalid symbol')
@@ -68,7 +81,7 @@ def get_ticker_history(tsymbol, ticker, path):
 
         #Obtain the new data
         try:
-            stock_history_part = ticker.history(start=start_date, interval='1d', actions=True, auto_adjust=True)
+            stock_history_part = fetch_history(tsymbol, provider, start_date, index_name)
 
             #Get the number of new entries
             part_len = len(stock_history_part)
@@ -84,7 +97,7 @@ def get_ticker_history(tsymbol, ticker, path):
         #Obtain full stock history
         try:
             #Get maximum stock history using max-period
-            stock_history = ticker.history(period='max', interval='1d', actions=True, auto_adjust=True)
+            stock_history = fetch_history(tsymbol, provider, None, index_name)
         except:
             raise RuntimeError('Error obtaining stock history')
 
@@ -103,15 +116,10 @@ def get_ticker_history(tsymbol, ticker, path):
 
     return
 
-def get_sp500_history(path):
-    try:
-        #Create Yahoo finance ^GSPC handle
-        sp500_ticker = yf.Ticker('^GSPC')
-    except:
-        print(f'\nERROR: Failed to create Yahoo ticker handle for SP500')
-        raise RuntimeError('Failed to create Yahoo ticker handle')
+def get_sp500_history(path, provider=None):
+    if provider is None:
+        provider = gdp.get_default_provider()
 
-    get_ticker_history('SP500', sp500_ticker, path)
-    del sp500_ticker
+    get_ticker_history('SP500', provider, path, index_name=gdp.INDEX_SP500)
 
     return

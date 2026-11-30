@@ -32,17 +32,18 @@ import pandas as pd
 import re
 import numpy as np
 from glob import glob
-import requests
-import yfinance as yf
-from io import StringIO
 
 try:
     from gammath_spot import version
     from gammath_spot import gammath_get_stocks_history as gsh
+    from gammath_spot import gammath_data_provider as gdp
+    from gammath_spot import gammath_data_standardizer as gds
     from gammath_spot import gammath_stocks_analysis as gsa
 except:
     import version
     import gammath_get_stocks_history as gsh
+    import gammath_data_provider as gdp
+    import gammath_data_standardizer as gds
     import gammath_stocks_analysis as gsa
 
 
@@ -235,25 +236,28 @@ def compute_broad_fg_gscore():
 
 class GUTILS:
 
-    def get_fg(self):
+    def get_fg(self, provider=None):
+        if provider is None:
+            provider = gdp.get_default_provider()
+
         path = get_tickers_dir()
         if not path.exists():
             path.mkdir(parents=True, exist_ok=True)
 
-        #Volatility indices from Yahoo Finance (CBOE VIX, VXD, VXN)
+        #Volatility indices (CBOE VIX, VXD, VXN)
         #Saved in the same format as the earlier FRED files (DATE,<name>) for checking for accuracy
-        for fg, fg_symbol in (('VIXCLS', '^VIX'), ('VXDCLS', '^VXD'), ('VXNCLS', '^VXN')):
+        for fg, fg_index in (('VIXCLS', gdp.INDEX_VIX), ('VXDCLS', gdp.INDEX_VXD), ('VXNCLS', gdp.INDEX_VXN)):
             try:
-                fg_data = yf.Ticker(fg_symbol).history(period='max', interval='1d', actions=True, auto_adjust=True)
+                fg_data = gds.normalize_history(provider.get_index_history(fg_index), fg_index)
             except Exception as e:
-                print(f'ERROR getting {fg_symbol} fear gauge: {e}')
+                print(f'ERROR getting {fg_index} fear gauge: {e}')
                 continue
 
             if (len(fg_data) == 0):
-                print(f'ERROR getting {fg_symbol} fear gauge')
+                print(f'ERROR getting {fg_index} fear gauge')
                 continue
 
-            if (fg_symbol == '^VIX'):
+            if (fg_index == gdp.INDEX_VIX):
                 #Full VIX history is used as the S&P500 fear gauge
                 fg_data.to_csv(path / 'SP500_fear_gauge.csv')
 
@@ -262,9 +266,10 @@ class GUTILS:
             fg_close.index.name = 'DATE'
             fg_close[fg_close.index >= '2010-01-01'].rename(fg).to_csv(path / f'{fg}_fear_gauge.csv')
 
-    def get_sp500_list(self):
+    def get_sp500_list(self, provider=None):
+        if provider is None:
+            provider = gdp.get_default_provider()
 
-        sp500_list_url = 'https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv'
         path = get_tickers_dir() / 'SP500'
 
         if not path.exists():
@@ -285,24 +290,20 @@ class GUTILS:
             pass
 
         try:
-            #Get S&P500 list from the internet
-            headers = {}
+            #Get S&P500 list from the data provider
+            cache_token = None
             if file_exists and sp500_etag_file.exists():
                 #Check if file unchanged by using etag file
-                headers['If-None-Match'] = sp500_etag_file.read_text().strip()
+                cache_token = sp500_etag_file.read_text().strip()
 
-            response = requests.get(sp500_list_url, headers=headers, timeout=30)
-            if response.status_code == 304:
+            sp500, new_cache_token = provider.get_sp500_constituents(cache_token)
+            if sp500 is None:
                 #Unchanged; update timestamp so same-day check skips fetch for rest of the day
                 sp500_list_file.touch()
                 return
 
-            response.raise_for_status()
-
-            #File most likely changed; parse and sanity check before overwriting existing list
-            sp500 = pd.read_csv(StringIO(response.text))
-            if not ({'Symbol', 'GICS Sector'} <= set(sp500.columns)) or (len(sp500) < 450):
-                raise ValueError(f'Unexpected S&P500 list format (columns: {list(sp500.columns)}, rows: {len(sp500)})')
+            #File most likely changed; sanity check before overwriting existing list
+            sp500 = gds.validate_sp500_list(sp500)
 
             #Save the history for reference and processing
             sp500.to_csv(sp500_list_file, index=False)
@@ -311,8 +312,11 @@ class GUTILS:
             root_path = Path(f'{path}/../..')
             sp500.Symbol.to_csv(root_path / f'SP500_watchlist.csv', index=False)
 
-            if 'ETag' in response.headers:
-                sp500_etag_file.write_text(response.headers['ETag'])
+            if new_cache_token:
+                sp500_etag_file.write_text(new_cache_token)
+            elif sp500_etag_file.exists():
+                #Stale etag must not be used against a different list source
+                sp500_etag_file.unlink()
         except Exception as e:
             if file_exists:
                 #Don't abort data scraping; continue with existing list
@@ -460,14 +464,14 @@ class GUTILS:
         #Save for later reference and processing
         df_sp.to_csv(path / 'SP500/SP500_SEC_PES.csv', index=False)
 
-    def get_sp500_closing_data(self):
+    def get_sp500_closing_data(self, provider=None):
 
         path = get_tickers_dir()
 
         try:
-            #Get full S&P500 (^GSPC) data from Yahoo Finance
+            #Get full S&P500 data from the data provider
             #Used for analysis and as benchmark for actual S&P500 returns
-            gsh.get_sp500_history(path / 'SP500')
+            gsh.get_sp500_history(path / 'SP500', provider)
         except:
             print('Get SP500 closing data failed')
 
@@ -481,7 +485,7 @@ class GUTILS:
         path = get_tickers_dir()
 
         try:
-            #SP500 (^GSPC) closing data from Yahoo Finance; index by date only (drop time and timezone)
+            #SP500 closing data; index by date only (drop time and timezone)
             #Read once per instance as backtesting calls this for every sell transaction
             sp500_closing_data = getattr(self, 'sp500_closing_data', None)
             if sp500_closing_data is None:

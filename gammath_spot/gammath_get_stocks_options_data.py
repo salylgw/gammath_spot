@@ -22,16 +22,17 @@ import warnings
 from pandas.errors import Pandas4Warning
 warnings.filterwarnings('ignore', category=Pandas4Warning)
 
-import yfinance as yf
 from pathlib import Path
 import pandas as pd
 import os
 try:
     from gammath_spot import gammath_utils as gut
+    from gammath_spot import gammath_data_standardizer as gds
 except:
     import gammath_utils as gut
+    import gammath_data_standardizer as gds
 
-def get_options_data(tsymbol, ticker, path):
+def get_options_data(tsymbol, provider, path):
 
     #Get stock info summary from the internet
 
@@ -57,12 +58,11 @@ def get_options_data(tsymbol, ticker, path):
             option_date = dates_df.at[0, '0']
         else:
             #Read fresh data
-            option_dates = ticker.options
-            if (len(option_dates)):
-                opt_dates_ds = pd.Series(option_dates)
+            opt_dates_ds = gds.normalize_option_expiries(provider.get_option_expiries(tsymbol), tsymbol)
+            if (len(opt_dates_ds)):
                 opt_dates_ds.to_csv(path / f'{tsymbol}_options_dates.csv')
 
-                option_date = option_dates[0]
+                option_date = opt_dates_ds[0]
             else:
                 raise RuntimeError('No option expiry dates')
 
@@ -78,13 +78,13 @@ def get_options_data(tsymbol, ticker, path):
 
         #We only need to read options data once a day
         if (not dont_need_fetch):
-            options = ticker.option_chain(option_date)
-            df_calls = options.calls.sort_values('strike')
+            calls, puts = provider.get_option_chain(tsymbol, option_date)
+            df_calls = gds.normalize_option_chain(calls, tsymbol)
 
             #Save the calls sorted by strike price
             df_calls.to_csv(path / f'{tsymbol}_call_{option_date}.csv')
 
-            df_puts = options.puts.sort_values('strike')
+            df_puts = gds.normalize_option_chain(puts, tsymbol)
 
             #Save the puts sorted by strike price
             df_puts.to_csv(path / f'{tsymbol}_put_{option_date}.csv')
