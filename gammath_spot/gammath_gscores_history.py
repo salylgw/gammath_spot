@@ -192,7 +192,7 @@ class GSH:
             lsr_gscores_df = pd.DataFrame({'Local-Support-Resistance-micro-gScores': df_gscores.LSR[0:mtd5y]})
             lsr_gscores_df = lsr_gscores_df.set_index(df_gscores.Date)
             lsr_gscores_df.plot(ax=axes[10],lw=1,title='LSR micro-gScores')
-            cecs_gscores_df = pd.DataFrame({'CECS-micro-gScores': df_gscores.Stoch[0:mtd5y]})
+            cecs_gscores_df = pd.DataFrame({'CECS-micro-gScores': df_gscores.CECS[0:mtd5y]})
             cecs_gscores_df = cecs_gscores_df.set_index(df_gscores.Date)
             cecs_gscores_df.plot(ax=axes[11],lw=1,title='CECS micro-gScores')
 
