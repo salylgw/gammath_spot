@@ -215,22 +215,67 @@ def get_curr_ker(observations, lbw=14):
 
     return KER
 
-def compute_broad_fg_gscore():
+#Broad fear gauge (S&P500 VIX) data cached per process: {file path: (file modification time, dates, closes)}
+_broad_fg_cache = {}
+_broad_fg_missing_warned = False
 
-    path = get_tickers_dir()
-    #Get the SP500 fear gauge as broad market indication
-    if (( path / 'SP500_fear_gauge.csv').exists()):
-        broad_fg = pd.read_csv(path / 'SP500_fear_gauge.csv')
-        bp, mp, tp = broad_fg['Close'].quantile([0.25, 0.50, 0.75])
-        curr_fg = broad_fg.Close[len(broad_fg)-1]
-        if (curr_fg <= bp):
-            broad_fg_gscore = 1.0
-        elif (curr_fg <= mp):
-            broad_fg_gscore = 0.5
-        elif (curr_fg >= tp):
-            broad_fg_gscore = -1.0
-        else:
-            broad_fg_gscore = -0.5
+def get_broad_fear_gauge():
+    #Returns (dates as 'YYYY-MM-DD' strings, closing values) of S&P500 fear gauge history or (None, None) if not available
+    fg_file = (get_tickers_dir() / 'SP500_fear_gauge.csv').resolve() #guarantee same path everytime
+    try:
+        mtime = os.stat(fg_file).st_mtime
+    except FileNotFoundError:
+        return None, None
+
+    cached = _broad_fg_cache.get(fg_file)
+    if ((cached is None) or (cached[0] != mtime)):
+        broad_fg = pd.read_csv(fg_file, usecols=['Date', 'Close']).dropna()
+
+        #Market-local 'YYYY-MM-DD' (dates are saved tz-aware with DST-dependent offsets, so take the date part
+        #instead of parsing, which fails on mixed offsets) and enforce ascending order for np.searchsorted
+        parsed_dates = broad_fg['Date'].astype(str).str[:10]
+        order = np.argsort(parsed_dates.to_numpy(dtype=str), kind='stable')
+        dates = parsed_dates.to_numpy(dtype=str)[order]
+        closes = broad_fg['Close'].to_numpy(dtype=float)[order]
+        cached = (mtime, dates, closes)
+        _broad_fg_cache[fg_file] = cached
+
+    return cached[1], cached[2]
+
+def compute_broad_fg_gscore(as_of_date=None):
+    #Broad market fear gauge gScore as of the given date ('YYYY-MM-DD'; None for latest available).
+    #Uses the fear gauge value on that date (or the latest one before it) relative to fear gauge history up to
+    #that date so that history based gScores for past dates aren't based on later fear gauge values.
+    dates, closes = get_broad_fear_gauge()
+    if (dates is None):
+        #Warn only once per process (called for every date of every stock in history runs)
+        global _broad_fg_missing_warned
+        if (not _broad_fg_missing_warned):
+            print('WARNING: S&P500 fear gauge data not found; using neutral fear gauge gScore')
+            _broad_fg_missing_warned = True
+        return 0.0
+
+    if (as_of_date is None):
+        fg_len = len(closes)
+    else:
+        target = pd.to_datetime(as_of_date).strftime('%Y-%m-%d')
+        fg_len = int(np.searchsorted(dates, target, side='right'))
+
+    if (fg_len == 0):
+        #No fear gauge data as of that date
+        return 0.0
+
+    fg_history = closes[:fg_len]
+    bp, mp, tp = np.quantile(fg_history, [0.25, 0.50, 0.75])
+    curr_fg = fg_history[-1]
+    if (curr_fg <= bp):
+        broad_fg_gscore = 1.0
+    elif (curr_fg <= mp):
+        broad_fg_gscore = 0.5
+    elif (curr_fg >= tp):
+        broad_fg_gscore = -1.0
+    else:
+        broad_fg_gscore = -0.5
 
     return broad_fg_gscore
 

@@ -29,8 +29,10 @@ except:
     import gammath_utils as gut
 
 def get_current_env_confidence_score(df):
-    #Default env confidence score same as broad fear gauge score
-    current_env_confidence_score = gut.compute_broad_fg_gscore()
+    #Default env confidence score same as broad fear gauge score as of the last date in df
+    #(for history based gScores, df is the stock history up to the date being scored)
+    as_of_date = df['Date'].iloc[-1] if ('Date' in df.columns) else None
+    current_env_confidence_score = gut.compute_broad_fg_gscore(as_of_date)
 
     price_changes = df['Close'].pct_change(fill_method=None)
 
