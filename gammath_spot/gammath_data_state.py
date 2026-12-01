@@ -1,0 +1,195 @@
+# Author: Salyl Bhagwat, Gammath Works
+# Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works
+# All Rights Reserved
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+__author__ = 'Salyl Bhagwat'
+__copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
+
+#Price history change detection and per-ticker data state (related to stock splits and dividend) shared between pipeline tools.
+#
+#The scraper gets full price history every time and compares it with the saved history:
+#  - No change (within data noise): new days are appended to the saved history.
+#  - Uniform change of all saved prices due to a split/dividend since the last run: saved history is replaced.
+#    Stock history based gScores don't depend on the price scale, so the historian only needs to
+#    rescale the price fields (Close, TPC5Y) of saved micro-gScores.
+#  - Any other change (data revisions, adjustment method or data provider change): saved history is replaced
+#    and the historian needs to recompute entire micro-gScores history.
+#
+#The scraper records changes in tickers/<symbol>/<symbol>_data_state.json and the historian uses it:
+#  history_epoch: incremented by the scraper whenever the saved history is replaced
+#  rebuild_epoch: history_epoch of the last change that needs micro-gScores to be recomputed
+#  gscores_epoch: history_epoch that saved micro-gScores are consistent with (updated by the historian)
+#  gscores_version: GSCORES_VERSION of the computation of saved micro-gScores (updated by the historian)
+#  provider: name of the data provider of the saved history
+#  last_change: details of the last change (for reference)
+
+import json
+import os
+import numpy as np
+import pandas as pd
+
+#Version of stock history based gScores computation. Increment it when a change in the computation makes
+#saved micro-gScores inconsistent so that the historian recomputes entire micro-gScores history.
+#  1: initial version
+#  2: CECS uses S&P500 fear gauge as of each date (instead of the latest fear gauge for all dates)
+GSCORES_VERSION = 2
+
+#Max relative difference treated as noise between two fetches of the same data
+#(Yahoo Finance re-computed adjusted prices differ by up to ~2e-6; smallest dividend adjustments are ~5e-5)
+PRICE_TOLERANCE = 1e-5
+#Volume tolerance allows for rounding of split-adjusted volumes
+VOLUME_TOLERANCE = 1e-3
+
+CHANGE_NONE = 'none'
+CHANGE_RESCALE = 'rescale'
+CHANGE_REBUILD = 'rebuild'
+
+_PRICE_COLUMNS = ['Open', 'High', 'Low', 'Close']
+
+def _state_file(path, tsymbol):
+    return path / f'{tsymbol}_data_state.json'
+
+def read_state(path, tsymbol):
+    """
+    Returns data state dict for the ticker. Defaults (epochs 0, unknown provider) if there is no state file.
+    """
+    state = {'provider': None, 'history_epoch': 0, 'rebuild_epoch': 0, 'gscores_epoch': 0, 'gscores_version': None, 'last_change': None}
+    try:
+        with open(_state_file(path, tsymbol)) as f:
+            state.update(json.load(f))
+    except FileNotFoundError:
+        pass
+    return state
+
+def write_state(path, tsymbol, state):
+    #Write to a temporary file and then replace so that the state file is never partially written
+    state_file = _state_file(path, tsymbol)
+    tmp_file = state_file.with_name(state_file.name + '.tmp')
+    with open(tmp_file, 'w') as f:
+        json.dump(state, f, indent=2)
+    os.replace(tmp_file, state_file)
+
+def _dates(index):
+    #Date part of saved ('YYYY-MM-DD HH:MM:SS-05:00' strings) or fetched (DatetimeIndex) history index
+    if isinstance(index, pd.DatetimeIndex):
+        return index.strftime('%Y-%m-%d')
+    return pd.Index([str(d).split(' ')[0] for d in index])
+
+def classify_history_change(df_saved, df_new):
+    """
+    Compares saved history with newly fetched full history (both in standardized format).
+
+    Returns (change, info): change is CHANGE_NONE, CHANGE_RESCALE or CHANGE_REBUILD and info is a dict with details.
+    The last saved day is not compared as it could have been saved before the market close.
+    """
+    saved = df_saved.iloc[:-1].copy()
+    new = df_new.copy()
+    saved.index = _dates(saved.index)
+    new.index = _dates(new.index)
+
+    if (len(saved) == 0):
+        return CHANGE_REBUILD, {'reason': 'no saved history to compare'}
+
+    missing = saved.index[~saved.index.isin(new.index)]
+    if (len(missing)):
+        return CHANGE_REBUILD, {'reason': f'{len(missing)} saved dates not in new history (e.g. {missing[0]})'}
+
+    joined = saved[_PRICE_COLUMNS + ['Volume']].join(new[_PRICE_COLUMNS + ['Volume']], rsuffix='_new')
+
+    #Price ratios (new/saved) for rows with valid prices
+    saved_prices = joined[_PRICE_COLUMNS].astype(float)
+    new_prices = joined[[f'{col}_new' for col in _PRICE_COLUMNS]].astype(float).values
+    valid = (saved_prices > 0).all(axis=1).values
+    if (not valid.any()):
+        return CHANGE_REBUILD, {'reason': 'no valid saved prices to compare'}
+
+    price_ratios = new_prices[valid] / saved_prices.values[valid]
+    factor = float(np.median(price_ratios[:, 3]))
+    price_dev = float(np.max(np.abs(price_ratios / factor - 1)))
+
+    saved_volumes = joined['Volume'].astype(float).values
+    new_volumes = joined['Volume_new'].astype(float).values
+    valid_volumes = saved_volumes > 0
+    if (valid_volumes.any()):
+        volume_ratios = new_volumes[valid_volumes] / saved_volumes[valid_volumes]
+        volume_factor = float(np.median(volume_ratios))
+        volume_dev = float(np.max(np.abs(volume_ratios / volume_factor - 1))) if volume_factor else np.inf
+    else:
+        volume_factor = 1.0
+        volume_dev = 0.0
+
+    info = {'price_factor': factor, 'volume_factor': volume_factor, 'max_price_deviation': price_dev, 'max_volume_deviation': volume_dev}
+
+    if ((price_dev > PRICE_TOLERANCE) or (volume_dev > VOLUME_TOLERANCE)):
+        info['reason'] = 'non-uniform change of saved history'
+        return CHANGE_REBUILD, info
+
+    if ((abs(factor - 1) <= PRICE_TOLERANCE) and (abs(volume_factor - 1) <= VOLUME_TOLERANCE)):
+        return CHANGE_NONE, info
+
+    #Uniform change; it is expected only from a split/dividend after the saved history
+    last_saved_date = _dates(df_saved.index)[-1]
+    later = new[new.index >= last_saved_date]
+    events = later[(later.get('Dividends', 0) > 0) | (later.get('Stock Splits', 0) > 0)]
+    if (len(events) == 0):
+        info['reason'] = 'uniform change of saved history without split/dividend'
+        return CHANGE_REBUILD, info
+
+    info['reason'] = 'split/dividend: ' + ', '.join(f"{d} dividend {row['Dividends']:g} split {row['Stock Splits']:g}" for d, row in events.iterrows())
+    return CHANGE_RESCALE, info
+
+def record_history_change(state, change, info, provider_name, date):
+    """
+    Updates the data state for a history change detected by the scraper.
+    """
+    if (change != CHANGE_NONE):
+        state['history_epoch'] += 1
+        if (change == CHANGE_REBUILD):
+            state['rebuild_epoch'] = state['history_epoch']
+        state['last_change'] = {'type': change, 'date': date, 'epoch': state['history_epoch'], **info}
+    state['provider'] = provider_name
+    return state
+
+def gscores_action(state):
+    """
+    What the historian needs to do with saved micro-gScores: CHANGE_NONE, CHANGE_RESCALE or CHANGE_REBUILD.
+    """
+    if ((state['gscores_version'] != GSCORES_VERSION) or (state['gscores_epoch'] < state['rebuild_epoch'])):
+        return CHANGE_REBUILD
+    if (state['gscores_epoch'] < state['history_epoch']):
+        return CHANGE_RESCALE
+    return CHANGE_NONE
+
+def rescale_gscores(df_gscores, df_history):
+    """
+    Rescales price fields of saved micro-gScores to the current (re-adjusted) history.
+    Raises ValueError if any micro-gScores date is not in the history.
+    """
+    closes = pd.Series(df_history['Close'].astype(float).values, index=_dates(df_history['Date']))
+    closes = closes[~closes.index.duplicated(keep='last')]
+
+    missing = ~df_gscores['Date'].isin(closes.index)
+    if missing.any():
+        raise ValueError(f"micro-gScores date {df_gscores['Date'][missing].iloc[0]} not in history")
+
+    new_closes = closes[df_gscores['Date']].values
+    old_closes = df_gscores['Close'].astype(float).values
+    factors = np.where(old_closes > 0, new_closes / np.where(old_closes > 0, old_closes, 1), 1.0)
+
+    df_gscores = df_gscores.copy()
+    df_gscores['Close'] = np.round(new_closes, 3)
+    df_gscores['TPC5Y'] = df_gscores['TPC5Y'].astype(float) * factors
+    return df_gscores

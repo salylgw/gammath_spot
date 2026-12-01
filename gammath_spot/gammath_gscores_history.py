@@ -22,13 +22,16 @@ from pathlib import Path
 import pandas as pd
 from matplotlib import pyplot as plt
 import os
+import shutil
 
 try:
     from gammath_spot import gammath_utils as gut
+    from gammath_spot import gammath_data_state as gdst
     from gammath_spot import gammath_stocks_analysis as gsa
     from gammath_spot import gammath_mg_pca as gspca
 except:
     import gammath_utils as gut
+    import gammath_data_state as gdst
     import gammath_stocks_analysis as gsa
     import gammath_mg_pca as gspca
 
@@ -85,11 +88,37 @@ class GSH:
                 print('\nInsufficient stock history for symbol ', tsymbol)
                 raise ValueError('Insufficient stock history')
 
+            #Price history changes recorded by the scraper (see gammath_data_state)
+            data_state = gdst.read_state(path, tsymbol)
+            data_epoch = data_state['history_epoch']
+            gscores_action = gdst.gscores_action(data_state)
+
             #Check if we have micro-gscores history for this stock
-            gscores_history_exists = (path / f'{tsymbol}_micro_gscores.csv').exists()
+            micro_gscores_file = path / f'{tsymbol}_micro_gscores.csv'
+            gscores_history_exists = micro_gscores_file.exists()
 
             if (gscores_history_exists):
-                df_gscores = pd.read_csv(path / f'{tsymbol}_micro_gscores.csv', index_col='Unnamed: 0')
+                if (gscores_action == gdst.CHANGE_REBUILD):
+                    #Saved micro-gScores are not consistent with the price history (e.g. data revision or data provider change)
+                    #or were computed by an earlier version of gScores computation
+                    print(f'\n{tsymbol}: price history or gScores computation changed; recomputing entire gScores history')
+                    gscores_history_exists = False
+                else:
+                    df_gscores = pd.read_csv(micro_gscores_file, index_col='Unnamed: 0')
+
+                    if (gscores_action == gdst.CHANGE_RESCALE):
+                        #Split/dividend: gScores don't depend on price scale so only price fields need to be rescaled
+                        try:
+                            df_gscores = gdst.rescale_gscores(df_gscores, df)
+                        except ValueError as e:
+                            print(f'\n{tsymbol}: {e}; recomputing entire gScores history')
+                            gscores_history_exists = False
+
+                if (not gscores_history_exists):
+                    #Keep the previous micro-gScores for reference
+                    shutil.copyfile(micro_gscores_file, path / f'{tsymbol}_micro_gscores_prev.csv')
+
+            if (gscores_history_exists):
                 gscores_len = len(df_gscores)
                 gscores_last_date = df_gscores.Date[gscores_len-1]
                 #Get the missing count for gScores history
@@ -127,7 +156,13 @@ class GSH:
                 df_gscores = interim_df_gscores
 
             #Save gscores history
-            df_gscores.to_csv(path / f'{tsymbol}_micro_gscores.csv')
+            df_gscores.to_csv(micro_gscores_file)
+
+            #Saved micro-gScores are now consistent with the price history
+            data_state = gdst.read_state(path, tsymbol)
+            data_state['gscores_epoch'] = data_epoch
+            data_state['gscores_version'] = gdst.GSCORES_VERSION
+            gdst.write_state(path, tsymbol, data_state)
 
             pca_gscores_df = gspca.get_pca_derived_gscores(df_gscores[['Price', 'RSI', 'BBANDS', 'MACD', 'KF', 'OLS', 'MFI', 'Stoch', 'CECS', 'LSR']])
             pca_gscores_df.to_csv(path / f'{tsymbol}_weighted_gscores.csv')
@@ -214,4 +249,3 @@ class GSH:
 
     def save_gscores_history(self, tsymbol):
         self.get_gscores_history(tsymbol)
-

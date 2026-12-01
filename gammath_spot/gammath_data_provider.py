@@ -32,6 +32,8 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 #  - Instances must be picklable: the scraper runs one process per ticker (spawn start method)
 #    and the provider is pickled into each process. Keep only plain configuration (e.g. API keys)
 #    as state and create network sessions/handles lazily.
+#  - Set a unique name (class attribute 'name'). It is saved with the scraped data and a change of
+#    provider makes the pipeline recompute all history based data.
 #  - Return data in the shapes documented on each method below. Raise an exception (or return
 #    None/empty where documented) when data is unavailable.
 
@@ -54,14 +56,18 @@ class DataProvider:
     Base class for market data providers. See module comments for requirements.
     """
 
+    #Unique name of the provider (saved with the data; a change of provider triggers recomputation of history based data)
+    name = None
+
+    def get_name(self):
+        return self.name or type(self).__name__
+
     #Default source for the S&P500 constituents list
     SP500_LIST_URL = 'https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv'
 
-    def get_history(self, tsymbol, start=None):
+    def get_history(self, tsymbol):
         """
-        Daily price history for a stock, adjusted for splits and dividends.
-
-        start: None for maximum available history, else 'YYYY-MM-DD' (inclusive).
+        Full (maximum available) daily price history for a stock, with all prices adjusted for splits and dividends.
 
         Returns DataFrame indexed by date (DatetimeIndex; tz-aware or naive in US/Eastern market time)
         with columns Open, High, Low, Close, Volume and optionally Dividends, Stock Splits
@@ -69,9 +75,9 @@ class DataProvider:
         """
         raise NotImplementedError
 
-    def get_index_history(self, index_name, start=None):
+    def get_index_history(self, index_name):
         """
-        Daily history for one of the INDEX_* logical names. Same format as get_history().
+        Full daily history for one of the INDEX_* logical names. Same format as get_history().
         """
         raise NotImplementedError
 
@@ -148,6 +154,8 @@ class YahooProvider(DataProvider):
     Yahoo Finance data provider (via yfinance). Default provider.
     """
 
+    name = 'yahoo'
+
     INDEX_SYMBOLS = {INDEX_SP500: '^GSPC', INDEX_VIX: '^VIX', INDEX_VXD: '^VXD', INDEX_VXN: '^VXN'}
 
     def __init__(self):
@@ -170,22 +178,19 @@ class YahooProvider(DataProvider):
             self._tickers[symbol] = ticker
         return ticker
 
-    def _history(self, symbol, start):
-        ticker = self._ticker(symbol)
-        if start is None:
-            #Get maximum stock history using max-period
-            return ticker.history(period='max', interval='1d', actions=True, auto_adjust=True)
-        return ticker.history(start=start, interval='1d', actions=True, auto_adjust=True)
+    def _history(self, symbol):
+        #Get maximum stock history using max-period
+        return self._ticker(symbol).history(period='max', interval='1d', actions=True, auto_adjust=True)
 
-    def get_history(self, tsymbol, start=None):
-        return self._history(tsymbol, start)
+    def get_history(self, tsymbol):
+        return self._history(tsymbol)
 
-    def get_index_history(self, index_name, start=None):
+    def get_index_history(self, index_name):
         try:
             symbol = self.INDEX_SYMBOLS[index_name]
         except KeyError:
             raise ValueError(f'Unknown index {index_name}')
-        history = self._history(symbol, start)
+        history = self._history(symbol)
         self.release(symbol)
         return history
 
