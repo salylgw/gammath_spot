@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gammath_spot"
+dynamic = ["version"]
+description = "Stock Price-Opining Toolset"
+readme = { file = "README.md", content-type = "text/markdown" }
+requires-python = ">=3.9"
+license = "GPL-3.0-only"
+license-files = ["LICENSE.txt"]
+authors = [{ name = "Salyl Bhagwat", email = "salylgw@gmail.com" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+dependencies = [
+    "numpy",
+    "pandas",
+    "yfinance",
+    "matplotlib",
+    "scikit-learn",
+    "tensorflow",
+    "tensorboard",
+    "keras-tuner",
+    "gymnasium",
+]
+
+[project.urls]
+Homepage = "https://github.com/salylgw/gammath_spot.git"
+
+[project.scripts]
+gammath_scraper = "gammath_spot.gammath_stocks_data_scraper:main"
+gammath_scorer = "gammath_spot.gammath_stocks_analyzer_and_scorer:main"
+gammath_projector = "gammath_spot.gammath_stocks_pep:main"
+gammath_historian = "gammath_spot.gammath_stocks_gscores_historian:main"
+gammath_backtester = "gammath_spot.gammath_stocks_backtesting:main"
+gammath_screener = "gammath_spot.gammath_stocks_screener:main"
+gammath_trading_simulator = "gammath_spot.gammath_spot_rl_gym_env:main"
+gammath_spot_gui = "gammath_spot.gammath_gui_app:main"
+
+[tool.setuptools]
+include-package-data = true
+zip-safe = false
+
+[tool.setuptools.packages.find]
+include = ["gammath_spot*"]
+
+[tool.setuptools.package-data]
+gammath_spot = ["data/logo.png"]
+
+[tool.setuptools.dynamic]
+version = { attr = "gammath_spot.version.__version__" }
