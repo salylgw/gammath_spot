@@ -18,7 +18,7 @@
 __author__ = 'Salyl Bhagwat'
 __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
-from pathlib import Path
+from datetime import date
 import bisect
 import pandas as pd
 import numpy as np
@@ -27,61 +27,46 @@ def get_options_signals(tsymbol, path, curr_price, df_summ):
 
     options_gscore = 0
     options_max_score = 0
-    shortRatio = 0
+
+    calls_puts_string = 'No calls, puts data'
 
     #Get the options data from existing file for next options expiry
-    if ((path / f'{tsymbol}_options_dates.csv').exists()):
-
+    try:
         #Get the latest options expiry date
         dates_df = pd.read_csv(path / f'{tsymbol}_options_dates.csv', index_col='Unnamed: 0')
 
         #Next expiry date
         option_date = dates_df.at[0, '0']
 
-        #Get the calls and puts info
-        df_calls = pd.read_csv(path / f'{tsymbol}_call_{option_date}.csv')
-        df_puts = pd.read_csv(path / f'{tsymbol}_put_{option_date}.csv')
+        #Chain for an expiry that has already passed is stale (e.g. today's fetch failed)
+        #Don't process stale data
+        if (date.fromisoformat(option_date) < date.today()):
+            calls_puts_string = f'Stale calls, puts data (expiry {option_date})'
+        else:
+            #Get the calls and puts info (saved sorted by strike price)
+            df_calls = pd.read_csv(path / f'{tsymbol}_call_{option_date}.csv')
+            df_puts = pd.read_csv(path / f'{tsymbol}_put_{option_date}.csv')
 
-        try:
-            call_opts_size = len(df_calls)
-            put_opts_size = len(df_puts)
+            if ((len(df_calls) != 0) and (len(df_puts) != 0)):
 
-            if ((call_opts_size != 0) and (put_opts_size != 0)):
-
-                #Get index for current price in call options data
+                #Calls with strike above current price
                 i = bisect.bisect_right(df_calls['strike'], curr_price)
+                total_bullish_open_interest = df_calls['openInterest'].iloc[i:].sum()
 
-                if (i < (call_opts_size-1)):
-                    bullish_start_index = i
-                else:
-                    bullish_start_index = 0
-
-                #Get index for current price in put options data
+                #Puts with strike at or below current price
                 i = bisect.bisect_right(df_puts['strike'], curr_price)
+                total_bearish_open_interest = df_puts['openInterest'].iloc[:i].sum()
 
-                if (i < (put_opts_size-1)):
-                    bearish_end_index = i
-                else:
-                    bearish_end_index = 0
-
-                #Get total call open interest for curr price and higher
-                total_bullish_open_interest = df_calls['openInterest'][bullish_start_index:call_opts_size-1].sum()
-
-                #Get total put open interest for curr price and lower
-                total_bearish_open_intetest = df_puts['openInterest'][0:bearish_end_index].sum()
-
-                if (total_bullish_open_interest > total_bearish_open_intetest):
+                if (total_bullish_open_interest > total_bearish_open_interest):
                     options_gscore += 4
                     calls_puts_string = 'Bullish'
-                else:
+                elif (total_bullish_open_interest < total_bearish_open_interest):
                     options_gscore -= 4
                     calls_puts_string = 'Bearish'
-            else:
-                calls_puts_string = 'No calls, puts data'
+                else:
+                    calls_puts_string = 'Neutral'
 
-        except:
-            calls_puts_string = 'No calls, puts data'
-    else:
+    except (OSError, KeyError, IndexError, ValueError, TypeError):
         calls_puts_string = 'No calls, puts data'
 
     #Just immediate options expiry data so not putting too much weight
@@ -91,23 +76,22 @@ def get_options_signals(tsymbol, path, curr_price, df_summ):
     #Add weightage for buy/sell scores
     try:
         shortRatio = df_summ['shortRatio'][0]
-        if (np.isnan(shortRatio)):
+
+        #Missing short ratio is stored as 0 by the data standardizer
+        if (np.isnan(shortRatio) or (shortRatio <= 0)):
             short_ratio_string = 'No short_ratio data'
         else:
             short_ratio_string = f'short_ratio:{shortRatio}'
-            if (shortRatio > 0):
-                if (shortRatio < 3):
-                    options_gscore += 6
-                elif (shortRatio < 6):
-                    options_gscore += 4
-                elif (shortRatio < 10):
-                    options_gscore += 2
-                else:
-                    options_gscore -= 6
+            if (shortRatio < 3):
+                options_gscore += 6
+            elif (shortRatio < 6):
+                options_gscore += 4
+            elif (shortRatio < 10):
+                options_gscore += 2
             else:
                 options_gscore -= 6
 
-    except:
+    except (KeyError, IndexError, ValueError, TypeError):
         short_ratio_string = 'No short_ratio data'
 
     options_max_score += 6
