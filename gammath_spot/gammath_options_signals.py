@@ -23,6 +23,11 @@ import bisect
 import pandas as pd
 import numpy as np
 
+try:
+    from gammath_spot import gammath_market_time as gmt
+except:
+    import gammath_market_time as gmt
+
 def get_options_signals(tsymbol, path, curr_price, df_summ):
 
     options_gscore = 0
@@ -40,7 +45,7 @@ def get_options_signals(tsymbol, path, curr_price, df_summ):
 
         #Chain for an expiry that has already passed is stale (e.g. today's fetch failed)
         #Don't process stale data
-        if (date.fromisoformat(option_date) < date.today()):
+        if (date.fromisoformat(option_date) < gmt.market_today()):
             calls_puts_string = f'Stale calls, puts data (expiry {option_date})'
         else:
             #Get the calls and puts info (saved sorted by strike price)

@@ -69,7 +69,7 @@ class DataProvider:
         """
         Full (maximum available) daily price history for a stock, with all prices adjusted for splits and dividends.
 
-        Returns DataFrame indexed by date (DatetimeIndex; tz-aware or naive in US/Eastern market time)
+        Returns DataFrame indexed by date (DatetimeIndex; tz-aware or naive in market time; see gammath_market_time)
         with columns Open, High, Low, Close, Volume and optionally Dividends, Stock Splits
         (filled with 0 if not provided). Extra columns are kept after these.
         """

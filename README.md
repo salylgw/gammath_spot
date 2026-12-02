@@ -134,6 +134,8 @@ git clone https://github.com/salylgw/gammath_spot.git
 
 All commands below write their log to a text file via `>` redirection. If you **installed** the package, use the console command (e.g., `gammath_scraper`). If you are running from **source**, change to the `gammath_spot/gammath_spot/` directory and use the corresponding `python` command. Both forms work inside the prebuilt Docker container.
 
+> **Market timezone:** The tools use the market's date (by default, US market time) rather than your computer's date to decide what "today" is, for example to check whether the price history includes today's prices. To use a different market's timezone, set the `GAMMATH_MARKET_TZ` environment variable to an [IANA timezone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) before running the tools, e.g. `export GAMMATH_MARKET_TZ=Europe/London`.
+
 ### Graphical User Interface
 
 > **Note:** The GUI is **not supported** in the Docker container.

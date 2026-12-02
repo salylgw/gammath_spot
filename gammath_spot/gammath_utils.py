@@ -22,7 +22,6 @@ import sys
 import os
 import multiprocessing as mp
 import time
-from datetime import date
 from pathlib import Path
 import warnings
 from pandas.errors import Pandas4Warning
@@ -39,12 +38,14 @@ try:
     from gammath_spot import gammath_data_provider as gdp
     from gammath_spot import gammath_data_standardizer as gds
     from gammath_spot import gammath_stocks_analysis as gsa
+    from gammath_spot import gammath_market_time as gmt
 except:
     import version
     import gammath_get_stocks_history as gsh
     import gammath_data_provider as gdp
     import gammath_data_standardizer as gds
     import gammath_stocks_analysis as gsa
+    import gammath_market_time as gmt
 
 
 #Number of trading days varies across the globe.
@@ -136,8 +137,8 @@ def get_news_scraper_df_columns():
 
 def check_if_same_day(fstat):
 
-    #Compare full date (not just day of month) of last modification with today
-    return (date.fromtimestamp(fstat.st_mtime) == date.today())
+    #Compare full date (not just day of month) of last modification with today (both in market time)
+    return (gmt.market_date_from_timestamp(fstat.st_mtime) == gmt.market_today())
 
 #Common function to generate price sigmoid
 #Specify 'n' days interval for checking the diff
@@ -632,8 +633,8 @@ class GUTILS:
 
     def summarize_todays_actions(self, symbols_list):
 
-        #Get today's date
-        today = date.today()
+        #Get today's date (in market time)
+        today = gmt.market_today()
         today_year = today.year
         today_month = today.month
         today_day = today.day

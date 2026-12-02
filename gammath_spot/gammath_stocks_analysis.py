@@ -72,9 +72,12 @@ except:
     import gammath_tc as gtc
     import gammath_utils as gut
 #    import gammath_news_sentiment as gns
+try:
+    from gammath_spot import gammath_market_time as gmt
+except:
+    import gammath_market_time as gmt
 
 import sys
-import time
 
 class GSA:
     def do_stock_history_analysis(self, tsymbol, path, df, need_charts_n_signals_info):
@@ -501,14 +504,9 @@ class GSA:
             #Sometimes the price history doesn't have today's data.
             #Following is the workaround to detect that
             #This will show a note as an FYI (also if you ran it before market opens or on a holiday)
-            dt = time.strftime('%x').split('/')
-            df_ld = df.Date[stock_history_len-1]
-            #Date field format appears to have changed. Following is t accomodate that
-            #We only want the date part
-            df_ld = df_ld.split(' ')
-            #Get year, month, date
-            df_ld = df_ld[0].split('-')
-            if ((int(dt[0]) != int(df_ld[1])) or (int(dt[1]) != int(df_ld[2]))):
+            #Compare the date part ('YYYY-MM-DD') of the last saved day with today in market time
+            df_ld = str(df.Date[stock_history_len-1]).split(' ')[0]
+            if (df_ld != gmt.market_today_str()):
                 note = 'Note: NO_PRICE_DATA_FROM_TODAY'
         except:
             print('\nERROR: Stock price history error for ', tsymbol)

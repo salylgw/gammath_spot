@@ -24,7 +24,6 @@ warnings.filterwarnings('ignore', category=Pandas4Warning)
 
 import pandas as pd
 import shutil
-import time
 from pathlib import Path
 
 try:
@@ -37,6 +36,10 @@ except:
     import gammath_data_standardizer as gds
     import gammath_data_provider as gdp
     import gammath_data_state as gdst
+try:
+    from gammath_spot import gammath_market_time as gmt
+except:
+    import gammath_market_time as gmt
 
 
 def fetch_history(tsymbol, provider, index_name):
@@ -115,7 +118,7 @@ def get_ticker_history(tsymbol, provider, path, index_name=None):
         raise RuntimeError('Stock history file RW error')
 
     #Record the change for the historian (after the history is saved)
-    state = gdst.record_history_change(state, change, info, provider.get_name(), time.strftime('%Y-%m-%d'))
+    state = gdst.record_history_change(state, change, info, provider.get_name(), gmt.market_today_str())
     gdst.write_state(path, tsymbol, state)
 
     return

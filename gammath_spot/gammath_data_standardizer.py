@@ -25,8 +25,10 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 import re
 import pandas as pd
 
-#Market timezone used for date-only (tz-naive) history from providers
-MARKET_TZ = 'America/New_York'
+try:
+    from gammath_spot import gammath_market_time as gmt
+except:
+    import gammath_market_time as gmt
 
 HISTORY_REQUIRED_COLUMNS = ['Open', 'High', 'Low', 'Close', 'Volume']
 HISTORY_ACTION_COLUMNS = ['Dividends', 'Stock Splits']
@@ -71,7 +73,8 @@ def normalize_history(df, name=''):
 
     df = df.copy()
     if df.index.tz is None:
-        df.index = df.index.tz_localize(MARKET_TZ)
+        #Date-only history from providers is in market time
+        df.index = df.index.tz_localize(gmt.get_market_tz_name())
     df.index.name = 'Date'
 
     for col in HISTORY_ACTION_COLUMNS:
