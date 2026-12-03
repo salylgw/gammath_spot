@@ -264,18 +264,28 @@ def get_stock_fg_market(path, tsymbol):
 
     return cached[1]
 
-#Broad fear gauge data cached per process: {file path: (file modification time, dates, closes)}
+#Broad fear gauge data cached per process: {file path: (file modification time, dates, closes, gscores memo)}
+#gscores memo: {fear gauge history length: gScore} (history based runs score the same dates for every stock)
 _broad_fg_cache = {}
 #Markets already warned about missing fear gauge data (warn only once per process per market)
 _broad_fg_missing_warned = set()
 
 def get_broad_fear_gauge(market=DEFAULT_FG_MARKET):
     #Returns (dates as 'YYYY-MM-DD' strings, closing values) of the market's fear gauge history or (None, None) if not available
-    fg_file = get_fear_gauge_file(market).resolve() #guarantee same path everytime
+    cached = _get_broad_fg_cached(market)
+    if (cached is None):
+        return None, None
+
+    return cached[1], cached[2]
+
+def _get_broad_fg_cached(market):
+    #Returns the cache entry (mtime, dates, closes, gscores memo) of the market's fear gauge or None if not available
+    #Same cache key everytime (abspath instead of resolve() as resolve() does a filesystem lookup per path component)
+    fg_file = os.path.abspath(get_fear_gauge_file(market))
     try:
         mtime = os.stat(fg_file).st_mtime
     except FileNotFoundError:
-        return None, None
+        return None
 
     cached = _broad_fg_cache.get(fg_file)
     if ((cached is None) or (cached[0] != mtime)):
@@ -287,10 +297,10 @@ def get_broad_fear_gauge(market=DEFAULT_FG_MARKET):
         order = np.argsort(parsed_dates.to_numpy(dtype=str), kind='stable')
         dates = parsed_dates.to_numpy(dtype=str)[order]
         closes = broad_fg['Close'].to_numpy(dtype=float)[order]
-        cached = (mtime, dates, closes)
+        cached = (mtime, dates, closes, {})
         _broad_fg_cache[fg_file] = cached
 
-    return cached[1], cached[2]
+    return cached
 
 def _warn_broad_fg_missing(market, msg):
     #Warn only once per process per market (called for every date of every stock in history runs)
@@ -298,42 +308,59 @@ def _warn_broad_fg_missing(market, msg):
         print(f'WARNING: {msg}')
         _broad_fg_missing_warned.add(market)
 
+def _as_of_date_str(as_of_date):
+    #'YYYY-MM-DD' (market-local) of as_of_date without pd.to_datetime() in the common cases (called for every date of
+    #every stock in history runs). Saved dates are strings like 'YYYY-MM-DD[ HH:MM:SS+HH:MM]' so take the date part
+    #(same as for the fear gauge dates); Timestamp/datetime/date are formatted directly.
+    if (isinstance(as_of_date, str)):
+        if ((len(as_of_date) >= 10) and (as_of_date[4] == '-') and (as_of_date[7] == '-') and
+            ((len(as_of_date) == 10) or (as_of_date[10] in ' T'))):
+            return as_of_date[:10]
+    elif (hasattr(as_of_date, 'strftime')):
+        return as_of_date.strftime('%Y-%m-%d')
+
+    #Uncommon format
+    return pd.to_datetime(as_of_date).strftime('%Y-%m-%d')
+
 def compute_broad_fg_gscore(as_of_date=None, market=DEFAULT_FG_MARKET):
     #Broad market fear gauge gScore as of the given date ('YYYY-MM-DD'; None for latest available).
     #Uses the fear gauge value on that date (or the latest one before it) relative to fear gauge history up to
     #that date so that history based gScores for past dates aren't based on later fear gauge values.
     #market: fear gauge market (see get_stock_fg_market()); falls back to the S&P500 VIX if its data isn't available.
-    dates, closes = get_broad_fear_gauge(market=market)
-    if ((dates is None) and (market != DEFAULT_FG_MARKET)):
+    cached = _get_broad_fg_cached(market)
+    if ((cached is None) and (market != DEFAULT_FG_MARKET)):
         _warn_broad_fg_missing(market, f'{market} fear gauge data not found; using {DEFAULT_FG_MARKET} fear gauge')
         market = DEFAULT_FG_MARKET
-        dates, closes = get_broad_fear_gauge(market=market)
+        cached = _get_broad_fg_cached(market)
 
-    if (dates is None):
+    if (cached is None):
         _warn_broad_fg_missing(market, f'{market} fear gauge data not found; using neutral fear gauge gScore')
         return 0.0
 
+    _, dates, closes, gscores_memo = cached
     if (as_of_date is None):
         fg_len = len(closes)
     else:
-        target = pd.to_datetime(as_of_date).strftime('%Y-%m-%d')
-        fg_len = int(np.searchsorted(dates, target, side='right'))
+        fg_len = int(np.searchsorted(dates, _as_of_date_str(as_of_date), side='right'))
 
     if (fg_len == 0):
         #No fear gauge data as of that date
         return 0.0
 
-    fg_history = closes[:fg_len]
-    bp, mp, tp = np.quantile(fg_history, [0.25, 0.50, 0.75])
-    curr_fg = fg_history[-1]
-    if (curr_fg <= bp):
-        broad_fg_gscore = 1.0
-    elif (curr_fg <= mp):
-        broad_fg_gscore = 0.5
-    elif (curr_fg >= tp):
-        broad_fg_gscore = -1.0
-    else:
-        broad_fg_gscore = -0.5
+    broad_fg_gscore = gscores_memo.get(fg_len)
+    if (broad_fg_gscore is None):
+        fg_history = closes[:fg_len]
+        bp, mp, tp = np.quantile(fg_history, [0.25, 0.50, 0.75])
+        curr_fg = fg_history[-1]
+        if (curr_fg <= bp):
+            broad_fg_gscore = 1.0
+        elif (curr_fg <= mp):
+            broad_fg_gscore = 0.5
+        elif (curr_fg >= tp):
+            broad_fg_gscore = -1.0
+        else:
+            broad_fg_gscore = -0.5
+        gscores_memo[fg_len] = broad_fg_gscore
 
     return broad_fg_gscore
 
