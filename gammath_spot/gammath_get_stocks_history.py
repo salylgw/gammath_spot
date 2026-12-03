@@ -119,6 +119,9 @@ def get_ticker_history(tsymbol, provider, path, index_name=None):
 
     #Record the change for the historian (after the history is saved)
     state = gdst.record_history_change(state, change, info, provider.get_name(), gmt.market_today_str())
+    if (index_name is None):
+        #Fear gauge market of the stock for the analysis and historian
+        state['fg_market'] = gut.resolve_fg_market(provider, tsymbol)
     gdst.write_state(path, tsymbol, state)
 
     return

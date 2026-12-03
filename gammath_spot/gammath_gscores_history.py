@@ -91,6 +91,7 @@ class GSH:
             #Price history changes recorded by the scraper (see gammath_data_state)
             data_state = gdst.read_state(path, tsymbol)
             data_epoch = data_state['history_epoch']
+            fg_market = gdst.get_fg_market(data_state)
             gscores_action = gdst.gscores_action(data_state)
 
             #Check if we have micro-gscores history for this stock
@@ -100,8 +101,8 @@ class GSH:
             if (gscores_history_exists):
                 if (gscores_action == gdst.CHANGE_REBUILD):
                     #Saved micro-gScores are not consistent with the price history (e.g. data revision or data provider change)
-                    #or were computed by an earlier version of gScores computation
-                    print(f'\n{tsymbol}: price history or gScores computation changed; recomputing entire gScores history')
+                    #or were computed by an earlier version of gScores computation or with a different fear gauge
+                    print(f'\n{tsymbol}: price history, gScores computation or fear gauge changed; recomputing entire gScores history')
                     gscores_history_exists = False
                 else:
                     df_gscores = pd.read_csv(micro_gscores_file, index_col='Unnamed: 0')
@@ -162,6 +163,7 @@ class GSH:
             data_state = gdst.read_state(path, tsymbol)
             data_state['gscores_epoch'] = data_epoch
             data_state['gscores_version'] = gdst.GSCORES_VERSION
+            data_state['gscores_fg_market'] = fg_market
             gdst.write_state(path, tsymbol, data_state)
 
             pca_gscores_df = gspca.get_pca_derived_gscores(df_gscores[['Price', 'RSI', 'BBANDS', 'MACD', 'KF', 'OLS', 'MFI', 'Stoch', 'CECS', 'LSR']])

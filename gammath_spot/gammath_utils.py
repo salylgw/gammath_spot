@@ -39,6 +39,7 @@ try:
     from gammath_spot import gammath_data_standardizer as gds
     from gammath_spot import gammath_stocks_analysis as gsa
     from gammath_spot import gammath_market_time as gmt
+    from gammath_spot import gammath_data_state as gdst
 except:
     import version
     import gammath_get_stocks_history as gsh
@@ -46,6 +47,7 @@ except:
     import gammath_data_standardizer as gds
     import gammath_stocks_analysis as gsa
     import gammath_market_time as gmt
+    import gammath_data_state as gdst
 
 
 #Number of trading days varies across the globe.
@@ -216,13 +218,60 @@ def get_curr_ker(observations, lbw=14):
 
     return KER
 
-#Broad fear gauge (S&P500 VIX) data cached per process: {file path: (file modification time, dates, closes)}
-_broad_fg_cache = {}
-_broad_fg_missing_warned = False
+#Broad (market-wide) fear gauges
+#The data provider gives the list of fear gauges ({market: volatility index}; see DataProvider.get_fear_gauges())
+#and the fear gauge market of each stock (DataProvider.get_fear_gauge_market()). The scraper saves each fear gauge
+#as tickers/<market>_fear_gauge.csv and records each stock's fear gauge market in its data state (fg_market) so that
+#the analysis and historian (which don't use the provider) use the fear gauge of the stock's market.
+#Stocks of markets without a fear gauge use the S&P500 VIX (DEFAULT_FG_MARKET).
+DEFAULT_FG_MARKET = gdp.DEFAULT_FG_MARKET
 
-def get_broad_fear_gauge():
-    #Returns (dates as 'YYYY-MM-DD' strings, closing values) of S&P500 fear gauge history or (None, None) if not available
-    fg_file = (get_tickers_dir() / 'SP500_fear_gauge.csv').resolve() #guarantee same path everytime
+_FG_MARKET_PATTERN = re.compile(r'^[A-Za-z0-9_-]+$')
+
+def get_fear_gauge_file(market):
+    return get_tickers_dir() / f'{market}_fear_gauge.csv'
+
+def resolve_fg_market(provider, tsymbol):
+    #Scraper: fear gauge market of the stock from the provider. DEFAULT_FG_MARKET if the provider doesn't know it
+    #or the market's fear gauge hasn't been saved (GUTILS.get_fg() is run before getting the stocks data).
+    try:
+        market = provider.get_fear_gauge_market(tsymbol)
+    except Exception as e:
+        print(f'ERROR getting fear gauge market for {tsymbol}: {e}')
+        market = None
+
+    if ((not market) or (not _FG_MARKET_PATTERN.match(market)) or (not get_fear_gauge_file(market).exists())):
+        return DEFAULT_FG_MARKET
+
+    return market
+
+#Stock fear gauge markets cached per process: {data state file path: (file modification time, market)}
+_stock_fg_market_cache = {}
+
+def get_stock_fg_market(path, tsymbol):
+    #Analysis/historian: fear gauge market recorded by the scraper in the stock's data state
+    #(cached as it is called for every date of every stock in history runs)
+    state_file = (path / f'{tsymbol}_data_state.json').resolve()
+    try:
+        mtime = os.stat(state_file).st_mtime
+    except FileNotFoundError:
+        return DEFAULT_FG_MARKET
+
+    cached = _stock_fg_market_cache.get(state_file)
+    if ((cached is None) or (cached[0] != mtime)):
+        cached = (mtime, gdst.get_fg_market(gdst.read_state(path, tsymbol)))
+        _stock_fg_market_cache[state_file] = cached
+
+    return cached[1]
+
+#Broad fear gauge data cached per process: {file path: (file modification time, dates, closes)}
+_broad_fg_cache = {}
+#Markets already warned about missing fear gauge data (warn only once per process per market)
+_broad_fg_missing_warned = set()
+
+def get_broad_fear_gauge(market=DEFAULT_FG_MARKET):
+    #Returns (dates as 'YYYY-MM-DD' strings, closing values) of the market's fear gauge history or (None, None) if not available
+    fg_file = get_fear_gauge_file(market).resolve() #guarantee same path everytime
     try:
         mtime = os.stat(fg_file).st_mtime
     except FileNotFoundError:
@@ -243,17 +292,25 @@ def get_broad_fear_gauge():
 
     return cached[1], cached[2]
 
-def compute_broad_fg_gscore(as_of_date=None):
+def _warn_broad_fg_missing(market, msg):
+    #Warn only once per process per market (called for every date of every stock in history runs)
+    if (market not in _broad_fg_missing_warned):
+        print(f'WARNING: {msg}')
+        _broad_fg_missing_warned.add(market)
+
+def compute_broad_fg_gscore(as_of_date=None, market=DEFAULT_FG_MARKET):
     #Broad market fear gauge gScore as of the given date ('YYYY-MM-DD'; None for latest available).
     #Uses the fear gauge value on that date (or the latest one before it) relative to fear gauge history up to
     #that date so that history based gScores for past dates aren't based on later fear gauge values.
-    dates, closes = get_broad_fear_gauge()
+    #market: fear gauge market (see get_stock_fg_market()); falls back to the S&P500 VIX if its data isn't available.
+    dates, closes = get_broad_fear_gauge(market=market)
+    if ((dates is None) and (market != DEFAULT_FG_MARKET)):
+        _warn_broad_fg_missing(market, f'{market} fear gauge data not found; using {DEFAULT_FG_MARKET} fear gauge')
+        market = DEFAULT_FG_MARKET
+        dates, closes = get_broad_fear_gauge(market=market)
+
     if (dates is None):
-        #Warn only once per process (called for every date of every stock in history runs)
-        global _broad_fg_missing_warned
-        if (not _broad_fg_missing_warned):
-            print('WARNING: S&P500 fear gauge data not found; using neutral fear gauge gScore')
-            _broad_fg_missing_warned = True
+        _warn_broad_fg_missing(market, f'{market} fear gauge data not found; using neutral fear gauge gScore')
         return 0.0
 
     if (as_of_date is None):
@@ -290,22 +347,43 @@ class GUTILS:
         if not path.exists():
             path.mkdir(parents=True, exist_ok=True)
 
-        #Volatility indices (CBOE VIX, VXD, VXN)
+        fetched = {}
+        def get_index_data(fg_index):
+            #Fetch each volatility index once
+            if (fg_index not in fetched):
+                try:
+                    fg_data = gds.normalize_history(provider.get_index_history(fg_index), fg_index)
+                    if (len(fg_data) == 0):
+                        raise ValueError('no data')
+                except Exception as e:
+                    print(f'ERROR getting {fg_index} fear gauge: {e}')
+                    fg_data = None
+                fetched[fg_index] = fg_data
+            return fetched[fg_index]
+
+        #Full volatility index history of each market (from the provider) is used as that market's broad fear gauge
+        try:
+            fear_gauges = dict(provider.get_fear_gauges() or {})
+        except Exception as e:
+            print(f'ERROR getting list of fear gauges: {e}')
+            fear_gauges = {}
+        #S&P500 VIX is always used (for stocks of markets without a fear gauge)
+        fear_gauges.setdefault(DEFAULT_FG_MARKET, gdp.INDEX_VIX)
+
+        for market, fg_index in fear_gauges.items():
+            if (not _FG_MARKET_PATTERN.match(str(market))):
+                print(f'ERROR: invalid fear gauge market name {market!r}')
+                continue
+            fg_data = get_index_data(fg_index)
+            if (fg_data is not None):
+                fg_data.to_csv(get_fear_gauge_file(market))
+
+        #US volatility indices (CBOE VIX, VXD, VXN)
         #Saved in the same format as the earlier FRED files (DATE,<name>) for checking for accuracy
         for fg, fg_index in (('VIXCLS', gdp.INDEX_VIX), ('VXDCLS', gdp.INDEX_VXD), ('VXNCLS', gdp.INDEX_VXN)):
-            try:
-                fg_data = gds.normalize_history(provider.get_index_history(fg_index), fg_index)
-            except Exception as e:
-                print(f'ERROR getting {fg_index} fear gauge: {e}')
+            fg_data = get_index_data(fg_index)
+            if (fg_data is None):
                 continue
-
-            if (len(fg_data) == 0):
-                print(f'ERROR getting {fg_index} fear gauge')
-                continue
-
-            if (fg_index == gdp.INDEX_VIX):
-                #Full VIX history is used as the S&P500 fear gauge
-                fg_data.to_csv(path / 'SP500_fear_gauge.csv')
 
             fg_close = fg_data['Close'].dropna()
             fg_close.index = fg_close.index.strftime('%Y-%m-%d')

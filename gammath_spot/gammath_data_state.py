@@ -34,12 +34,22 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 #  gscores_epoch: history_epoch that saved micro-gScores are consistent with (updated by the historian)
 #  gscores_version: GSCORES_VERSION of the computation of saved micro-gScores (updated by the historian)
 #  provider: name of the data provider of the saved history
+#  fg_market: broad fear gauge market of the stock (set by the scraper; see gammath_utils)
+#  gscores_fg_market: fear gauge market that saved micro-gScores are computed with (updated by the historian)
 #  last_change: details of the last change (for reference)
 
 import json
 import os
 import numpy as np
 import pandas as pd
+
+try:
+    from gammath_spot import gammath_data_provider as gdp
+except:
+    import gammath_data_provider as gdp
+
+#Fear gauge market used before the fear gauge became market specific (and when none is recorded)
+DEFAULT_FG_MARKET = gdp.DEFAULT_FG_MARKET
 
 #Version of stock history based gScores computation. Increment it when a change in the computation makes
 #saved micro-gScores inconsistent so that the historian recomputes entire micro-gScores history.
@@ -163,11 +173,22 @@ def record_history_change(state, change, info, provider_name, date):
     state['provider'] = provider_name
     return state
 
+def get_fg_market(state):
+    #Fear gauge market of the stock (S&P500 if not recorded)
+    return state.get('fg_market') or DEFAULT_FG_MARKET
+
+def get_gscores_fg_market(state):
+    #Fear gauge market of saved micro-gScores (S&P500 for micro-gScores computed before it was recorded)
+    return state.get('gscores_fg_market') or DEFAULT_FG_MARKET
+
 def gscores_action(state):
     """
     What the historian needs to do with saved micro-gScores: CHANGE_NONE, CHANGE_RESCALE or CHANGE_REBUILD.
     """
     if ((state['gscores_version'] != GSCORES_VERSION) or (state['gscores_epoch'] < state['rebuild_epoch'])):
+        return CHANGE_REBUILD
+    if (get_gscores_fg_market(state) != get_fg_market(state)):
+        #CECS of saved micro-gScores is based on a different fear gauge
         return CHANGE_REBUILD
     if (state['gscores_epoch'] < state['history_epoch']):
         return CHANGE_RESCALE

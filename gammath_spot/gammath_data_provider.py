@@ -51,6 +51,9 @@ INDEX_VIX = 'VIX'       #CBOE S&P500 volatility index
 INDEX_VXD = 'VXD'       #CBOE DJIA volatility index
 INDEX_VXN = 'VXN'       #CBOE NASDAQ-100 volatility index
 
+#Fear gauge market used for stocks whose market has no fear gauge (or isn't known). Its fear gauge is INDEX_VIX.
+DEFAULT_FG_MARKET = 'SP500'
+
 class DataProvider:
     """
     Base class for market data providers. See module comments for requirements.
@@ -77,9 +80,27 @@ class DataProvider:
 
     def get_index_history(self, index_name):
         """
-        Full daily history for one of the INDEX_* logical names. Same format as get_history().
+        Full daily history for one of the INDEX_* logical names or a fear gauge index name returned by
+        get_fear_gauges(). Same format as get_history().
         """
         raise NotImplementedError
+
+    def get_fear_gauges(self):
+        """
+        Broad market fear gauges (volatility indices) available from the provider.
+
+        Returns dict {market: index_name}. market is a short name (letters, digits, '_' or '-'; used in file names,
+        e.g. 'NIFTY50') and index_name is passed to get_index_history(). DEFAULT_FG_MARKET (INDEX_VIX) is always
+        fetched and need not be included. Called once per scraper run; providers may obtain the list from their data source.
+        """
+        return {DEFAULT_FG_MARKET: INDEX_VIX}
+
+    def get_fear_gauge_market(self, tsymbol):
+        """
+        Fear gauge market (key of get_fear_gauges()) of the market the stock trades in, or None if the stock's
+        market has no fear gauge or isn't known (DEFAULT_FG_MARKET is used).
+        """
+        return None
 
     def get_summary(self, tsymbol):
         """
@@ -158,6 +179,21 @@ class YahooProvider(DataProvider):
 
     INDEX_SYMBOLS = {INDEX_SP500: '^GSPC', INDEX_VIX: '^VIX', INDEX_VXD: '^VXD', INDEX_VXN: '^VXN'}
 
+    #Fear gauges available from Yahoo Finance: {market: Yahoo symbol of its volatility index}
+    #(Yahoo doesn't have VSTOXX, VHSI, Nikkei VI, VKOSPI, etc.)
+    FEAR_GAUGE_SYMBOLS = {
+        DEFAULT_FG_MARKET: '^VIX',  #United States (CBOE VIX)
+        'NIFTY50': '^INDIAVIX',     #India (NSE India VIX)
+        'ASX200': '^AXVI',          #Australia (S&P/ASX 200 VIX)
+    }
+
+    #Yahoo ticker symbol exchange suffix (e.g. RELIANCE.NS) to fear gauge market
+    SUFFIX_FG_MARKETS = {
+        'NS': 'NIFTY50',    #National Stock Exchange of India
+        'BO': 'NIFTY50',    #Bombay Stock Exchange
+        'AX': 'ASX200',     #Australian Securities Exchange
+    }
+
     def __init__(self):
         self._tickers = {}
 
@@ -186,13 +222,23 @@ class YahooProvider(DataProvider):
         return self._history(tsymbol)
 
     def get_index_history(self, index_name):
-        try:
-            symbol = self.INDEX_SYMBOLS[index_name]
-        except KeyError:
+        #Logical index names, else Yahoo index symbol (fear gauges)
+        symbol = self.INDEX_SYMBOLS.get(index_name, index_name)
+        if (not symbol.startswith('^')):
             raise ValueError(f'Unknown index {index_name}')
         history = self._history(symbol)
         self.release(symbol)
         return history
+
+    def get_fear_gauges(self):
+        return dict(self.FEAR_GAUGE_SYMBOLS)
+
+    def get_fear_gauge_market(self, tsymbol):
+        #US stocks have no suffix (e.g. AAPL, BRK-B)
+        tsymbol = str(tsymbol).strip().upper()
+        if ('.' not in tsymbol):
+            return None
+        return self.SUFFIX_FG_MARKETS.get(tsymbol.rsplit('.', 1)[1])
 
     def get_summary(self, tsymbol):
         return self._ticker(tsymbol).info

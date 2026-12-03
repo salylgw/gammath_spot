@@ -237,7 +237,7 @@ class GSA:
             cecs_max_score = 10
             cecs_string = ''
 
-            current_env_confidence_score, cecs_max_score, cecs_string = gcecs.get_current_env_confidence_score(df)
+            current_env_confidence_score, cecs_max_score, cecs_string = gcecs.get_current_env_confidence_score(df, gut.get_stock_fg_market(path, tsymbol))
             cecs_final_score = round((current_env_confidence_score/cecs_max_score), 3)
             overall_sh_gscore += cecs_final_score
         except ValueError:
