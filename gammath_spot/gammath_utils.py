@@ -37,7 +37,6 @@ try:
     from gammath_spot import gammath_get_stocks_history as gsh
     from gammath_spot import gammath_data_provider as gdp
     from gammath_spot import gammath_data_standardizer as gds
-    from gammath_spot import gammath_stocks_analysis as gsa
     from gammath_spot import gammath_market_time as gmt
     from gammath_spot import gammath_data_state as gdst
 except:
@@ -45,7 +44,6 @@ except:
     import gammath_get_stocks_history as gsh
     import gammath_data_provider as gdp
     import gammath_data_standardizer as gds
-    import gammath_stocks_analysis as gsa
     import gammath_market_time as gmt
     import gammath_data_state as gdst
 
@@ -692,11 +690,6 @@ class GUTILS:
             gsh.get_sp500_history(path / 'SP500', provider)
         except:
             print('Get SP500 closing data failed')
-
-    def do_sp500_analysis(self):
-        #Create a GSA instance
-        gsa_instance = gsa.GSA()
-        gsa_instance.do_stock_analysis_and_compute_score('SP500', True)
 
     def get_sp500_actual_return(self, start_date, end_date):
 

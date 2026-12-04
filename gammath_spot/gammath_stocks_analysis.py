@@ -544,3 +544,6 @@ class GSA:
         else:
             f.write(f'{overall_signals}\n')
             f.close()
+
+    def do_sp500_analysis(self):
+        self.do_stock_analysis_and_compute_score('SP500', True)

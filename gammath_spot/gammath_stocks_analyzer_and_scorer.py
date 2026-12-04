@@ -122,7 +122,8 @@ def run_analyzer_and_scorer(sf_name, info_queue):
         gutils.aggregate_scores(symbols_list, sf_name.split('.')[0])
 
         #Run S&P500 analysis in its own process (for matplotlib main thread issue)
-        sp500_analysis_handle = mp.Process(target=gutils.do_sp500_analysis)
+        gsa_instance = gsa.GSA()
+        sp500_analysis_handle = mp.Process(target=gsa_instance.do_sp500_analysis)
         sp500_analysis_handle.start()
         sp500_analysis_handle.join()
         sp500_analysis_handle.close()
