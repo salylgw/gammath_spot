@@ -92,7 +92,10 @@ class GSH:
             data_state = gdst.read_state(path, tsymbol)
             data_epoch = data_state['history_epoch']
             fg_market = gdst.get_fg_market(data_state)
-            gscores_action = gdst.gscores_action(data_state)
+            #Fear gauge changes recorded by the scraper (fear gauge actually used; see gut.compute_broad_fg_gscore())
+            used_fg_market = fg_market if gut.get_fear_gauge_file(fg_market).exists() else gut.DEFAULT_FG_MARKET
+            fg_epoch = gdst.get_fg_epoch(gdst.read_fg_state(Tickers_dir), used_fg_market)
+            gscores_action = gdst.gscores_action(data_state, fg_epoch)
 
             #Check if we have micro-gscores history for this stock
             micro_gscores_file = path / f'{tsymbol}_micro_gscores.csv'
@@ -164,6 +167,7 @@ class GSH:
             data_state['gscores_epoch'] = data_epoch
             data_state['gscores_version'] = gdst.GSCORES_VERSION
             data_state['gscores_fg_market'] = fg_market
+            data_state['gscores_fg_epoch'] = fg_epoch
             gdst.write_state(path, tsymbol, data_state)
 
             pca_gscores_df = gspca.get_pca_derived_gscores(df_gscores[['Price', 'RSI', 'BBANDS', 'MACD', 'KF', 'OLS', 'MFI', 'Stoch', 'CECS', 'LSR']])

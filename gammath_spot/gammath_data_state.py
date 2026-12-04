@@ -36,7 +36,14 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 #  provider: name of the data provider of the saved history
 #  fg_market: broad fear gauge market of the stock (set by the scraper; see gammath_utils)
 #  gscores_fg_market: fear gauge market that saved micro-gScores are computed with (updated by the historian)
+#  gscores_fg_epoch: fear gauge epoch (see below) that saved micro-gScores are computed with (updated by the historian)
 #  last_change: details of the last change (for reference)
+#
+#Broad fear gauges (tickers/<market>_fear_gauge.csv) are also used by stock history based gScores (CECS), so the scraper
+#compares each newly fetched fear gauge with the saved one in the same way (new days are appended if there is no change)
+#and records changes in tickers/fear_gauge_state.json: {market: {epoch, provider, last_change}}. epoch is incremented
+#whenever the saved fear gauge is replaced and the historian recomputes entire micro-gScores history of stocks whose
+#micro-gScores were computed with an earlier epoch of their market's fear gauge.
 
 import json
 import os
@@ -101,7 +108,6 @@ def _dates(index):
 def classify_history_change(df_saved, df_new):
     """
     Compares saved history with newly fetched full history (both in standardized format).
-
     Returns (change, info): change is CHANGE_NONE, CHANGE_RESCALE or CHANGE_REBUILD and info is a dict with details.
     The last saved day is not compared as it could have been saved before the market close.
     """
@@ -181,14 +187,18 @@ def get_gscores_fg_market(state):
     #Fear gauge market of saved micro-gScores (S&P500 for micro-gScores computed before it was recorded)
     return state.get('gscores_fg_market') or DEFAULT_FG_MARKET
 
-def gscores_action(state):
+def gscores_action(state, fg_epoch=0):
     """
     What the historian needs to do with saved micro-gScores: CHANGE_NONE, CHANGE_RESCALE or CHANGE_REBUILD.
+    fg_epoch: current epoch of the stock's fear gauge market (see get_fg_epoch()).
     """
     if ((state['gscores_version'] != GSCORES_VERSION) or (state['gscores_epoch'] < state['rebuild_epoch'])):
         return CHANGE_REBUILD
     if (get_gscores_fg_market(state) != get_fg_market(state)):
         #CECS of saved micro-gScores is based on a different fear gauge
+        return CHANGE_REBUILD
+    if (state.get('gscores_fg_epoch', 0) < fg_epoch):
+        #CECS of saved micro-gScores is based on fear gauge data that has since changed
         return CHANGE_REBUILD
     if (state['gscores_epoch'] < state['history_epoch']):
         return CHANGE_RESCALE
@@ -214,3 +224,65 @@ def rescale_gscores(df_gscores, df_history):
     df_gscores['Close'] = np.round(new_closes, 3)
     df_gscores['TPC5Y'] = df_gscores['TPC5Y'].astype(float) * factors
     return df_gscores
+
+#Broad fear gauge data state (see module comments)
+FG_STATE_FILE = 'fear_gauge_state.json'
+
+def read_fg_state(tickers_path):
+    """
+    Returns fear gauge state dict {market: {epoch, provider, last_change}} ({} if there is no state file).
+    """
+    try:
+        with open(tickers_path / FG_STATE_FILE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+def write_fg_state(tickers_path, fg_state):
+    state_file = tickers_path / FG_STATE_FILE
+    tmp_file = state_file.with_name(state_file.name + '.tmp')
+    with open(tmp_file, 'w') as f:
+        json.dump(fg_state, f, indent=2)
+    os.replace(tmp_file, state_file)
+
+def get_fg_epoch(fg_state, market):
+    """
+    Current epoch of the market's fear gauge (0 if not recorded).
+    """
+    return fg_state.get(market, {}).get('epoch', 0)
+
+def classify_fg_change(df_saved, df_new):
+    """
+    Compares saved fear gauge with newly fetched full fear gauge history (both in standardized history format).
+
+    Returns (changed, info). Any change of saved days (values, missing days or days added before the last saved day)
+    changes fear gauge based gScores of those days. The last saved day is not compared as it could have been saved
+    before the market close.
+    """
+    saved = df_saved['Close'].iloc[:-1].astype(float)
+    new = df_new['Close'].astype(float)
+    saved.index = _dates(saved.index)
+    new.index = _dates(new.index)
+
+    if (len(saved) == 0):
+        return True, {'reason': 'no saved fear gauge to compare'}
+
+    missing = saved.index[~saved.index.isin(new.index)]
+    if (len(missing)):
+        return True, {'reason': f'{len(missing)} saved dates not in new fear gauge (e.g. {missing[0]})'}
+
+    last_saved_date = _dates(df_saved.index)[-1]
+    added = new.index[(new.index < last_saved_date) & ~new.index.isin(saved.index)]
+    if (len(added)):
+        return True, {'reason': f'{len(added)} dates added before the last saved date (e.g. {added[0]})'}
+
+    new_values = new[saved.index].values
+    saved_values = saved.values
+    dev = np.abs(new_values - saved_values) / np.maximum(np.abs(saved_values), 1e-12)
+    dev = np.where(np.isnan(new_values) & np.isnan(saved_values), 0.0, dev)
+    max_dev = float(np.nanmax(dev)) if np.isfinite(dev).any() else 0.0
+    if (np.isnan(dev).any() or (max_dev > PRICE_TOLERANCE)):
+        changed_dates = saved.index[~(dev <= PRICE_TOLERANCE)]
+        return True, {'reason': f'{len(changed_dates)} saved values changed (e.g. {changed_dates[0]})', 'max_deviation': max_dev}
+
+    return False, {'max_deviation': max_dev}

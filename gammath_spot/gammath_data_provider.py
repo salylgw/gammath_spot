@@ -102,6 +102,16 @@ class DataProvider:
         """
         return None
 
+    def get_fear_gauge_calendar(self, market):
+        """
+        Index whose trading days are the trading days of the fear gauge market (key of get_fear_gauges()), or None
+        if not known. Passed to get_index_history() (an INDEX_* logical name or a provider index symbol).
+        Fear gauge values on other days (e.g. volatility indices published on exchange holidays) are dropped so that
+        the fear gauge lines up with the market's trading days, so the index history must not miss any trading days.
+        None keeps all fear gauge values.
+        """
+        return INDEX_SP500 if (market == DEFAULT_FG_MARKET) else None
+
     def get_summary(self, tsymbol):
         """
         Returns dict with (any subset of) keys: trailingPE, forwardPE, shortRatio, pegRatio, currentRatio,
@@ -239,6 +249,10 @@ class YahooProvider(DataProvider):
         if ('.' not in tsymbol):
             return None
         return self.SUFFIX_FG_MARKETS.get(tsymbol.rsplit('.', 1)[1])
+
+    #get_fear_gauge_calendar(): default (S&P500 trading days for the VIX). Yahoo's ^VIX has values on some US market
+    #holidays. Yahoo's ^NSEI and ^AXJO histories miss some trading days (so they can't be used as trading calendars)
+    #and Yahoo's ^INDIAVIX and ^AXVI have no values on exchange holidays, so those fear gauges are kept as is.
 
     def get_summary(self, tsymbol):
         return self._ticker(tsymbol).info

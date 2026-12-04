@@ -224,6 +224,7 @@ def get_curr_ker(observations, lbw=14):
 #as tickers/<market>_fear_gauge.csv and records each stock's fear gauge market in its data state (fg_market) so that
 #the analysis and historian (which don't use the provider) use the fear gauge of the stock's market.
 #Stocks of markets without a fear gauge use the S&P500 VIX (DEFAULT_FG_MARKET).
+#Each fear gauge is saved only for the trading days of its market (DataProvider.get_fear_gauge_calendar()).
 DEFAULT_FG_MARKET = gdp.DEFAULT_FG_MARKET
 
 _FG_MARKET_PATTERN = re.compile(r'^[A-Za-z0-9_-]+$')
@@ -375,18 +376,44 @@ class GUTILS:
             path.mkdir(parents=True, exist_ok=True)
 
         fetched = {}
-        def get_index_data(fg_index):
-            #Fetch each volatility index once
-            if (fg_index not in fetched):
+        def get_index_data(index_name, purpose='fear gauge'):
+            #Fetch each index (volatility index or trading calendar index) once
+            if (index_name not in fetched):
                 try:
-                    fg_data = gds.normalize_history(provider.get_index_history(fg_index), fg_index)
-                    if (len(fg_data) == 0):
+                    index_data = gds.normalize_history(provider.get_index_history(index_name), index_name)
+                    if (len(index_data) == 0):
                         raise ValueError('no data')
                 except Exception as e:
-                    print(f'ERROR getting {fg_index} fear gauge: {e}')
-                    fg_data = None
-                fetched[fg_index] = fg_data
-            return fetched[fg_index]
+                    print(f'ERROR getting {index_name} ({purpose}): {e}')
+                    index_data = None
+                fetched[index_name] = index_data
+            return fetched[index_name]
+
+        unaligned = set()
+        def align_to_trading_days(fg_data, market):
+            #Drop fear gauge values on days the market didn't trade (e.g. volatility indices published on exchange
+            #holidays) so that the fear gauge lines up with the market's trading days. Values before the start or after
+            #the end of the calendar index history are kept (e.g. calendar index not yet updated for the latest day).
+            try:
+                calendar_index = provider.get_fear_gauge_calendar(market)
+            except Exception as e:
+                print(f'ERROR getting {market} trading calendar index: {e}')
+                calendar_index = None
+            if (not calendar_index):
+                return fg_data
+
+            calendar_data = get_index_data(calendar_index, f'{market} trading calendar')
+            if (calendar_data is None):
+                if (market not in unaligned):
+                    print(f'WARNING: {market} fear gauge not aligned to trading days')
+                    unaligned.add(market)
+                return fg_data
+
+            #Market-local dates of each index
+            calendar_dates = calendar_data.index.strftime('%Y-%m-%d')
+            fg_dates = fg_data.index.strftime('%Y-%m-%d')
+            keep = (fg_dates.isin(calendar_dates) | (fg_dates < calendar_dates.min()) | (fg_dates > calendar_dates.max()))
+            return fg_data[keep]
 
         #Full volatility index history of each market (from the provider) is used as that market's broad fear gauge
         try:
@@ -397,13 +424,53 @@ class GUTILS:
         #S&P500 VIX is always used (for stocks of markets without a fear gauge)
         fear_gauges.setdefault(DEFAULT_FG_MARKET, gdp.INDEX_VIX)
 
+        #Changes of saved fear gauges are recorded for the historian (see gammath_data_state)
+        fg_state = gdst.read_fg_state(path)
+        provider_name = provider.get_name()
+
         for market, fg_index in fear_gauges.items():
             if (not _FG_MARKET_PATTERN.match(str(market))):
                 print(f'ERROR: invalid fear gauge market name {market!r}')
                 continue
             fg_data = get_index_data(fg_index)
-            if (fg_data is not None):
-                fg_data.to_csv(get_fear_gauge_file(market))
+            if (fg_data is None):
+                continue
+
+            fg_data = align_to_trading_days(fg_data, market)
+            fg_file = get_fear_gauge_file(market)
+            market_state = fg_state.setdefault(market, {'epoch': 0, 'provider': None, 'last_change': None})
+
+            df_saved = None
+            if (fg_file.exists()):
+                try:
+                    #Exact float parsing so that saved days are written back unchanged
+                    df_saved = pd.read_csv(fg_file, index_col='Date', float_precision='round_trip')
+                except Exception:
+                    df_saved = None
+
+            if ((df_saved is None) or (len(df_saved) == 0)):
+                changed, info = True, {'reason': 'no saved fear gauge'}
+            elif ((market_state['provider'] is not None) and (market_state['provider'] != provider_name)):
+                changed, info = True, {'reason': f"data provider changed from {market_state['provider']} to {provider_name}"}
+            else:
+                changed, info = gdst.classify_fg_change(df_saved, fg_data)
+
+            if (not changed):
+                #Keep saved days as is; replace the last saved day (could have been saved before the market close) and add new days
+                last_saved_date = str(df_saved.index[len(df_saved)-1]).split(' ')[0]
+                new_days = fg_data[fg_data.index.strftime('%Y-%m-%d') >= last_saved_date]
+                fg_data = pd.concat([df_saved.iloc[:-1], new_days])
+            elif (df_saved is not None):
+                print(f'\n{market} fear gauge changed: {info.get("reason", "")}')
+
+            fg_data.to_csv(fg_file)
+
+            if (changed):
+                market_state['epoch'] += 1
+                market_state['last_change'] = {'date': gmt.market_today_str(), 'epoch': market_state['epoch'], **info}
+            market_state['provider'] = provider_name
+
+        gdst.write_fg_state(path, fg_state)
 
         #US volatility indices (CBOE VIX, VXD, VXN)
         #Saved in the same format as the earlier FRED files (DATE,<name>) for checking for accuracy
@@ -412,7 +479,7 @@ class GUTILS:
             if (fg_data is None):
                 continue
 
-            fg_close = fg_data['Close'].dropna()
+            fg_close = align_to_trading_days(fg_data, DEFAULT_FG_MARKET)['Close'].dropna()
             fg_close.index = fg_close.index.strftime('%Y-%m-%d')
             fg_close.index.name = 'DATE'
             fg_close[fg_close.index >= '2010-01-01'].rename(fg).to_csv(path / f'{fg}_fear_gauge.csv')
