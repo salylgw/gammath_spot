@@ -131,7 +131,10 @@ def run_projector(sf_name, info_queue):
 
 def main():
     """
-    Main function to compute stock's price estimate and price projection. The estimate and projection charts are saved in tickers/<ticker_symbol>/<ticker_symbol>_pep.png. The price projection values are saved in tickers/<ticker_symbol>/<ticker_symbol>_pp.csv.
+    Main function to compute price projection for each stock in the provided watchlist (and S&P500) using Geometric Brownian Motion (GBM)
+    simulations of approximately 5 years. The projected 25th, 50th and 75th percentile prices are saved in
+    tickers/<ticker_symbol>/<ticker_symbol>_pp.csv (tickers/SP500/SP500_pp.csv for S&P500).
+    A summary of projected 5Y prices and percentage returns (sorted by return) is saved in tickers/MPEP.csv.
     """
 
     #Avoiding to check number of args as if watchlist is not there then there will be an exception anyway

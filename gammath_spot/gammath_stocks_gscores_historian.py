@@ -38,7 +38,7 @@ except:
 import pandas as pd
 import sys
 
-def run_historian(sf_name, info_queue):
+def run_historian(sf_name, info_queue, generate_charts=False):
 
     #Read the watchlist
     try:
@@ -83,7 +83,7 @@ def run_historian(sf_name, info_queue):
                 tsymbol = f'{sym}'
 
                 gsh_instances.append(gsh.GSH())
-                proc_handles.append(mp.Process(target=gsh_instances[i].save_gscores_history, args=(f'{sym}',)))
+                proc_handles.append(mp.Process(target=gsh_instances[i].save_gscores_history, args=(f'{sym}',generate_charts,)))
                 proc_handles[i].start()
 
                 max_tickers -= 1
@@ -125,11 +125,12 @@ def main():
     try:
         parser = argparse.ArgumentParser()
         parser.add_argument("watchlist", help="A CSV file as watchlist. e.g. sample_watchlist.csv")
+        parser.add_argument("--generate_charts", action="store_true", help="Generate gScores history charts (PDFs) for each stock (slower; default is no charts)")
         args = parser.parse_args()
 
         #Get the watchlist file from pgm argument
         sf_name = args.watchlist
-        run_historian(sf_name, None)
+        run_historian(sf_name, None, args.generate_charts)
     except:
         print('ERROR: Need valid watch list file name as one argument to this Program. See sample_watchlist.csv')
 
@@ -137,8 +138,8 @@ class GHISTORIAN:
     def __init__(self):
         self.historian_thread = None
 
-    def launch_historian_thread(self, watchlist, info_queue):
-        self.historian_thread = threading.Thread(name='Historian_main_thread', target=run_historian, args=(watchlist,info_queue,))
+    def launch_historian_thread(self, watchlist, info_queue, generate_charts=False):
+        self.historian_thread = threading.Thread(name='Historian_main_thread', target=run_historian, args=(watchlist,info_queue,generate_charts,))
         self.historian_thread.start()
 
     def historian_thread_is_alive(self):

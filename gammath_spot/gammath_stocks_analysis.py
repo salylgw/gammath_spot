@@ -80,7 +80,7 @@ except:
 import sys
 
 class GSA:
-    def do_stock_history_analysis(self, tsymbol, path, df, need_charts_n_signals_info):
+    def do_stock_history_analysis(self, tsymbol, path, df, need_signals_info=True, generate_charts=False):
 
         overall_sh_gscore = 0
         sh_signals = ''
@@ -258,7 +258,7 @@ class GSA:
             local_sr_score = 0
             local_sr_max_score = 10
             local_sr_log = ''
-            local_sr_score, local_sr_max_score, local_sr_log = gtc.compute_support_and_resistance_levels(tsymbol, path, df, need_charts_n_signals_info)
+            local_sr_score, local_sr_max_score, local_sr_log = gtc.compute_support_and_resistance_levels(tsymbol, path, df, generate_charts)
             local_sr_final_score = round((local_sr_score/local_sr_max_score), 3)
             overall_sh_gscore += local_sr_final_score
         except:
@@ -282,14 +282,16 @@ class GSA:
         sh_gScore_df.loc[0, "TPC5Y"] = tpc5y
         sh_gScore_df.loc[0, "SH_gScore"] = round((overall_sh_gscore/10), 3)
 
-        #No need to draw charts for backtesting
-        if need_charts_n_signals_info:
+        #Charts are optional (as expensive in terms of compute time) and only drawn when explicitly requested
+        if generate_charts:
             #Plot and save charts for reference
             try:
                 gsc.plot_and_save_charts(tsymbol, path, bb_df, rsi_df, mfi_df, macd_df, stoch_df, kf_df, ols_df)
             except:
                 print('\nERROR: while drawing and saving charts for ', tsymbol, ': ', sys.exc_info()[0])
 
+        #No need for signals info for gScores history/backtesting
+        if need_signals_info:
             #Aggregate stock history-specific signals
             sh_signals = '\n'.join([price_signals, rsi_signals, bb_signals, macd_signals, kf_signals, ols_signals, mfi_signals, stoch_slow_signals, probability_log, cecs_string, mtcp, local_sr_log])
         else:
@@ -297,7 +299,7 @@ class GSA:
 
         return sh_gScore_df, sh_signals
 
-    def do_stock_current_info_analysis(self, tsymbol, path, df, need_charts_n_signals_info):
+    def do_stock_current_info_analysis(self, tsymbol, path, df, need_signals_info=True):
 
         overall_sci_gscore = 0
         fast = 0
@@ -459,7 +461,7 @@ class GSA:
         fast_signals = f'Fundamental analysis gscore:{fast}/20'
         sci_gScore_df.loc[0, "SCI_gScore"] = round((overall_sci_gscore/2), 3)
 
-        if need_charts_n_signals_info:
+        if need_signals_info:
             #Aggregate stock current info-specific signals
             sci_signals = '\n'.join([options_signals, pe_signals, peg_signals, beta_signals, pbr_signals, qbs_signals, ihp_signals, inshp_signals, fast_signals])
         else:
@@ -467,7 +469,7 @@ class GSA:
 
         return sci_gScore_df, sci_signals
 
-    def do_stock_analysis_and_compute_score(self, tsymbol, SH_only):
+    def do_stock_analysis_and_compute_score(self, tsymbol, SH_only, generate_charts=False):
 
         mtdpy, mtd5y = gut.get_min_trading_days()
         Tickers_dir = gut.get_tickers_dir()
@@ -513,7 +515,7 @@ class GSA:
             return
 
         try:
-            sh_gScore_df, sh_signals = self.do_stock_history_analysis(tsymbol, path, df, True)
+            sh_gScore_df, sh_signals = self.do_stock_history_analysis(tsymbol, path, df, True, generate_charts)
         except:
             print('\nERROR: while computing stock history specific gscore for ', tsymbol, ': ', sys.exc_info()[0])
 
@@ -545,5 +547,5 @@ class GSA:
             f.write(f'{overall_signals}\n')
             f.close()
 
-    def do_sp500_analysis(self):
-        self.do_stock_analysis_and_compute_score('SP500', True)
+    def do_sp500_analysis(self, generate_charts=False):
+        self.do_stock_analysis_and_compute_score('SP500', True, generate_charts)

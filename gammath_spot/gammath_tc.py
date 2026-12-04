@@ -22,7 +22,6 @@ import os
 from pathlib import Path
 import pandas as pd
 import numpy as np
-from matplotlib import pyplot as plt
 
 #Estimate support and resistance lines
 
@@ -284,6 +283,8 @@ def draw_correct_resistance_line(df, hp1_index, hp2_index):
 
 #Plot charts
 def draw_trend_charts(tsymbol, path, df, sr_df, y_support_series, y_resistance_series):
+    #Import matplotlib only when charts are needed (unnecessarily expensive to import in each process when not needed)
+    from matplotlib import pyplot as plt
 
     #Extract data
     df_len = len(df)
@@ -354,7 +355,7 @@ def draw_trend_charts(tsymbol, path, df, sr_df, y_support_series, y_resistance_s
     plt.close(fig=None)
 
 #Compute current estimated moving support and resistance level
-def compute_support_and_resistance_levels(tsymbol, path, df, need_charts):
+def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=False):
 
     #Get stock history length
     df_len=len(df)
@@ -673,7 +674,7 @@ def compute_support_and_resistance_levels(tsymbol, path, df, need_charts):
     sr_df.loc[0, "PDRL"] = round(((current_resistance_level_y - lcp)*100)/current_resistance_level_y, 3)
     sr_df.loc[0, "CR_X"] = current_resistance_level_x
 
-    if need_charts:
+    if generate_charts:
         draw_trend_charts(tsymbol, path, df, sr_df, y_support_series, y_resistance_series)
 
     local_sr_max_score = 10

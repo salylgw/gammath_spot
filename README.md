@@ -161,6 +161,9 @@ The scraped and formatted data, along with a reference `SP500_watchlist.csv` bas
 | Installed | From source |
 |-----------|-------------|
 | `gammath_scorer sample_watchlist.csv > log_scorer.txt` | `python gammath_stocks_analyzer_and_scorer.py sample_watchlist.csv > log_scorer.txt` |
+| `gammath_scorer sample_watchlist.csv --generate_charts > log_scorer.txt` | `python gammath_stocks_analyzer_and_scorer.py sample_watchlist.csv --generate_charts > log_scorer.txt` |
+
+Charts are **off by default** because generating them is slow. Add the optional `--generate_charts` flag to also generate the PDF charts for each stock.
 
 Analysis and scoring results are saved in the `tickers` and `tickers/<ticker-symbol>` subdirectories.
 
@@ -170,8 +173,8 @@ Analysis and scoring results are saved in the `tickers` and `tickers/<ticker-sym
 
   Together, `sh_gscore` and `sci_gscore` make up the overall gScore. If you are not interested in backtesting or sub-component scores, you can ignore them.
 - **`tickers/<ticker-symbol>/<ticker-symbol>_signal.txt`**: Detailed analysis results.
-- **`tickers/<ticker-symbol>/<ticker-symbol>_charts.pdf`**: Plotted charts.
-- **`tickers/<ticker-symbol>/<ticker-symbol>_tc.pdf`**: Current moving estimated support and resistance lines.
+- **`tickers/<ticker-symbol>/<ticker-symbol>_charts.pdf`**: Plotted charts (only with `--generate_charts`).
+- **`tickers/<ticker-symbol>/<ticker-symbol>_tc.pdf`**: Current moving estimated support and resistance lines (only with `--generate_charts`).
 
 #### 3. Project prices
 
@@ -197,11 +200,12 @@ Screens stocks based on the current-information micro-gScores computed by the sc
 | Installed | From source |
 |-----------|-------------|
 | `gammath_historian sample_watchlist.csv > log_historian.txt` | `python gammath_stocks_gscores_historian.py sample_watchlist.csv > log_historian.txt` |
+| `gammath_historian sample_watchlist.csv --generate_charts > log_historian.txt` | `python gammath_stocks_gscores_historian.py sample_watchlist.csv --generate_charts > log_historian.txt` |
 
-Use this tool to generate historical gScores for correlation analysis, past-performance review and backtesting. **The first run takes a long time**, so limit the watchlist to a few stocks you want to study closely.
+Use this tool to generate historical gScores for correlation analysis, past-performance review and backtesting. **The first run takes a long time**, so limit the watchlist to a few stocks you want to study closely. Charts are **off by default**; add the optional `--generate_charts` flag to also generate the gScore history charts (slower).
 
 - **`tickers/<ticker-symbol>/<ticker-symbol>_micro_gscores.csv`**: Stock-history-based micro-gScores and the corresponding total gScore.
-- **`tickers/<ticker-symbol>/<ticker-symbol>_gscores_charts.pdf`**: Charts of price, overall stock-history-based gScore and micro-gScores.
+- **`tickers/<ticker-symbol>/<ticker-symbol>_gscores_charts.pdf`**: Charts of price, overall stock-history-based gScore and micro-gScores (only with `--generate_charts`).
 
 #### 6. Backtest a strategy
 

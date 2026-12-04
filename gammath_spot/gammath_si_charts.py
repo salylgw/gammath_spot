@@ -20,7 +20,6 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
 import pandas as pd
 from pathlib import Path
-from matplotlib import pyplot as plt
 import sys
 import os
 try:
@@ -31,6 +30,8 @@ except:
     import gammath_ols_signals as gols
 
 def plot_and_save_charts(tsymbol, path, bb_df, rsi_df, mfi_df, macd_df, stoch_df, kf_df, ols_df):
+    #Import matplotlib only when charts are needed (unnecessarily expensive to import in each process when not needed)
+    from matplotlib import pyplot as plt
 
     RSI_OVERSOLD_LEVEL = 30
     RSI_OVERBOUGHT_LEVEL = 70

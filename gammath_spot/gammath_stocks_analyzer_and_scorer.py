@@ -39,7 +39,7 @@ except:
 import pandas as pd
 import sys
 
-def run_analyzer_and_scorer(sf_name, info_queue):
+def run_analyzer_and_scorer(sf_name, info_queue, generate_charts=False):
 
     #Read the watchlist
     try:
@@ -89,7 +89,7 @@ def run_analyzer_and_scorer(sf_name, info_queue):
                 symbols_list.append(tsymbol)
 
                 gsa_instances.append(gsa.GSA())
-                proc_handles.append(mp.Process(target=gsa_instances[i].do_stock_analysis_and_compute_score, args=(f'{sym}',False,)))
+                proc_handles.append(mp.Process(target=gsa_instances[i].do_stock_analysis_and_compute_score, args=(f'{sym}',False,generate_charts,)))
                 proc_handles[i].start()
 
                 max_tickers -= 1
@@ -123,7 +123,7 @@ def run_analyzer_and_scorer(sf_name, info_queue):
 
         #Run S&P500 analysis in its own process (for matplotlib main thread issue)
         gsa_instance = gsa.GSA()
-        sp500_analysis_handle = mp.Process(target=gsa_instance.do_sp500_analysis)
+        sp500_analysis_handle = mp.Process(target=gsa_instance.do_sp500_analysis, args=(generate_charts,))
         sp500_analysis_handle.start()
         sp500_analysis_handle.join()
         sp500_analysis_handle.close()
@@ -147,11 +147,12 @@ def main():
     try:
         parser = argparse.ArgumentParser()
         parser.add_argument("watchlist", help="A CSV file as watchlist. e.g. sample_watchlist.csv")
+        parser.add_argument("--generate_charts", action="store_true", help="Generate charts (PDFs) for each stock (slower; default is no charts)")
         args = parser.parse_args()
 
         #Get the watchlist file from pgm argument
         sf_name = args.watchlist
-        run_analyzer_and_scorer(sf_name, None)
+        run_analyzer_and_scorer(sf_name, None, args.generate_charts)
     except:
         print('ERROR: Need valid watch list file name as one argument to this Program. See sample_watchlist.csv')
 
@@ -159,8 +160,8 @@ class GSCORER:
     def __init__(self):
         self.analyzer_and_scorer_thread = None
 
-    def launch_analyzer_and_scorer_thread(self, watchlist, info_queue):
-        self.analyzer_and_scorer_thread = threading.Thread(name='AnSc_main_thread', target=run_analyzer_and_scorer, args=(watchlist,info_queue,))
+    def launch_analyzer_and_scorer_thread(self, watchlist, info_queue, generate_charts=False):
+        self.analyzer_and_scorer_thread = threading.Thread(name='AnSc_main_thread', target=run_analyzer_and_scorer, args=(watchlist,info_queue,generate_charts,))
         self.analyzer_and_scorer_thread.start()
 
     def analyzer_and_scorer_thread_is_alive(self):

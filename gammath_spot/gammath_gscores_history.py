@@ -20,7 +20,6 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
 from pathlib import Path
 import pandas as pd
-from matplotlib import pyplot as plt
 import os
 import shutil
 
@@ -68,7 +67,7 @@ def get_missing_gscores_count(df, gscores):
 
 class GSH:
 
-    def get_gscores_history(self, tsymbol):
+    def get_gscores_history(self, tsymbol, generate_charts=False):
 
         Tickers_dir = gut.get_tickers_dir()
         path = Tickers_dir / f'{tsymbol}'
@@ -152,7 +151,7 @@ class GSH:
             #Brute force (initial experiment; optimize later) for now to run through entire history
             for i in range(missing_gscores_count):
                 df1.iloc[0:mtd5y] = df.iloc[initial_start_index+i:initial_end_index+i]
-                interim_df_gscores.iloc[i], signals = gsa_instance.do_stock_history_analysis(tsymbol, path, df1, False)
+                interim_df_gscores.iloc[i], signals = gsa_instance.do_stock_history_analysis(tsymbol, path, df1, need_signals_info=False)
 
             if (gscores_history_exists):
                 df_gscores = pd.concat([df_gscores, interim_df_gscores], ignore_index=True)
@@ -173,85 +172,82 @@ class GSH:
             pca_gscores_df = gspca.get_pca_derived_gscores(df_gscores[['Price', 'RSI', 'BBANDS', 'MACD', 'KF', 'OLS', 'MFI', 'Stoch', 'CECS', 'LSR']])
             pca_gscores_df.to_csv(path / f'{tsymbol}_weighted_gscores.csv')
 
-            #Draw the charts (along with dates) to get a general idea of correlations
-            figure, axes = plt.subplots(nrows=12, figsize=(28, 47))
+            if generate_charts:
+                #Import matplotlib only when charts are needed (avoid unnecessry import in each process)
+                from matplotlib import pyplot as plt
 
-            #Get DPI for the figure
-            charts_dpi = figure.get_dpi()
+                #Draw the charts (along with dates) to get a general idea of correlations
+                _, axes = plt.subplots(nrows=12, figsize=(28, 47))
 
-            #Get the width and height in pixels
-            charts_pw = figure.get_figwidth() * charts_dpi
-            charts_ph = figure.get_figheight() * charts_dpi
+                logo_file_found = True
 
-            logo_file_found = True
+                try:
+                    #Get the path of the program/package
+                    pgm_dir_path, fn = os.path.split(__file__)
 
-            try:
-                #Get the path of the program/package
-                pgm_dir_path, fn = os.path.split(__file__)
+                    #Append the data dir
+                    pgm_data_path = os.path.join(pgm_dir_path, 'data')
 
-                #Append the data dir
-                pgm_data_path = os.path.join(pgm_dir_path, 'data')
+                    #Read the logo
+                    logo_data = plt.imread(f'{pgm_data_path}/logo.png')
+                except:
+                    logo_file_found = False
 
-                #Read the logo
-                logo_data = plt.imread(f'{pgm_data_path}/logo.png')
-            except:
-                logo_file_found = False
+                closing_prices_df = pd.DataFrame({tsymbol: df_gscores.Close[0:mtd5y]})
+                closing_prices_df = closing_prices_df.set_index(df_gscores.Date[0:mtd5y])
+                closing_prices_df.plot(ax=axes[0],lw=1,title='Stock history')
+                sh_gscores_df = pd.DataFrame({'SH_gscores': df_gscores.SH_gScore[0:mtd5y], 'Weighted_gScore': pca_gscores_df.Weighted_gScores[0:mtd5y]})
+                sh_gscores_df = sh_gscores_df.set_index(df_gscores.Date)
+                sh_gscores_df.plot(ax=axes[1],lw=1,title='Stock History based gScores')
+                axes[1].axhline(0.5,lw=1,ls='-',c='r')
+                axes[1].axhline(0,lw=1,ls='-',c='r')
+                axes[1].axhline(-0.5,lw=1,ls='-',c='r')
+                price_gscores_df = pd.DataFrame({'Price-micro-gScores': df_gscores.Price[0:mtd5y]})
+                price_gscores_df = price_gscores_df.set_index(df_gscores.Date)
+                price_gscores_df.plot(ax=axes[2],lw=1,title='Price micro-gScores')
+                rsi_gscores_df = pd.DataFrame({'RSI-micro-gScores': df_gscores.RSI[0:mtd5y]})
+                rsi_gscores_df = rsi_gscores_df.set_index(df_gscores.Date)
+                rsi_gscores_df.plot(ax=axes[3],lw=1,title='RSI micro-gScores')
+                bbands_gscores_df = pd.DataFrame({'BBANDS-micro-gScores': df_gscores.BBANDS[0:mtd5y]})
+                bbands_gscores_df = bbands_gscores_df.set_index(df_gscores.Date)
+                bbands_gscores_df.plot(ax=axes[4],lw=1,title='BBANDS micro-gScores')
+                macd_gscores_df = pd.DataFrame({'MACD-micro-gScores': df_gscores.MACD[0:mtd5y]})
+                macd_gscores_df = macd_gscores_df.set_index(df_gscores.Date)
+                macd_gscores_df.plot(ax=axes[5],lw=1,title='MACD micro-gScores')
+                kf_gscores_df = pd.DataFrame({'KF-micro-gScores': df_gscores.KF[0:mtd5y]})
+                kf_gscores_df = kf_gscores_df.set_index(df_gscores.Date)
+                kf_gscores_df.plot(ax=axes[6],lw=1,title='KF micro-gScores')
+                ols_gscores_df = pd.DataFrame({'OLS-micro-gScores': df_gscores.OLS[0:mtd5y]})
+                ols_gscores_df = ols_gscores_df.set_index(df_gscores.Date)
+                ols_gscores_df.plot(ax=axes[7],lw=1,title='OLS micro-gScores')
+                mfi_gscores_df = pd.DataFrame({'MFI-micro-gScores': df_gscores.MFI[0:mtd5y]})
+                mfi_gscores_df = mfi_gscores_df.set_index(df_gscores.Date)
+                mfi_gscores_df.plot(ax=axes[8],lw=1,title='MFI micro-gScores')
+                stoch_gscores_df = pd.DataFrame({'Stoch-micro-gScores': df_gscores.Stoch[0:mtd5y]})
+                stoch_gscores_df = stoch_gscores_df.set_index(df_gscores.Date)
+                stoch_gscores_df.plot(ax=axes[9],lw=1,title='Stoch micro-gScores')
+                lsr_gscores_df = pd.DataFrame({'Local-Support-Resistance-micro-gScores': df_gscores.LSR[0:mtd5y]})
+                lsr_gscores_df = lsr_gscores_df.set_index(df_gscores.Date)
+                lsr_gscores_df.plot(ax=axes[10],lw=1,title='LSR micro-gScores')
+                cecs_gscores_df = pd.DataFrame({'CECS-micro-gScores': df_gscores.CECS[0:mtd5y]})
+                cecs_gscores_df = cecs_gscores_df.set_index(df_gscores.Date)
+                cecs_gscores_df.plot(ax=axes[11],lw=1,title='CECS micro-gScores')
 
-            closing_prices_df = pd.DataFrame({tsymbol: df_gscores.Close[0:mtd5y]})
-            closing_prices_df = closing_prices_df.set_index(df_gscores.Date[0:mtd5y])
-            closing_prices_df.plot(ax=axes[0],lw=1,title='Stock history')
-            sh_gscores_df = pd.DataFrame({'SH_gscores': df_gscores.SH_gScore[0:mtd5y], 'Weighted_gScore': pca_gscores_df.Weighted_gScores[0:mtd5y]})
-            sh_gscores_df = sh_gscores_df.set_index(df_gscores.Date)
-            sh_gscores_df.plot(ax=axes[1],lw=1,title='Stock History based gScores')
-            axes[1].axhline(0.5,lw=1,ls='-',c='r')
-            axes[1].axhline(0,lw=1,ls='-',c='r')
-            axes[1].axhline(-0.5,lw=1,ls='-',c='r')
-            price_gscores_df = pd.DataFrame({'Price-micro-gScores': df_gscores.Price[0:mtd5y]})
-            price_gscores_df = price_gscores_df.set_index(df_gscores.Date)
-            price_gscores_df.plot(ax=axes[2],lw=1,title='Price micro-gScores')
-            rsi_gscores_df = pd.DataFrame({'RSI-micro-gScores': df_gscores.RSI[0:mtd5y]})
-            rsi_gscores_df = rsi_gscores_df.set_index(df_gscores.Date)
-            rsi_gscores_df.plot(ax=axes[3],lw=1,title='RSI micro-gScores')
-            bbands_gscores_df = pd.DataFrame({'BBANDS-micro-gScores': df_gscores.BBANDS[0:mtd5y]})
-            bbands_gscores_df = bbands_gscores_df.set_index(df_gscores.Date)
-            bbands_gscores_df.plot(ax=axes[4],lw=1,title='BBANDS micro-gScores')
-            macd_gscores_df = pd.DataFrame({'MACD-micro-gScores': df_gscores.MACD[0:mtd5y]})
-            macd_gscores_df = macd_gscores_df.set_index(df_gscores.Date)
-            macd_gscores_df.plot(ax=axes[5],lw=1,title='MACD micro-gScores')
-            kf_gscores_df = pd.DataFrame({'KF-micro-gScores': df_gscores.KF[0:mtd5y]})
-            kf_gscores_df = kf_gscores_df.set_index(df_gscores.Date)
-            kf_gscores_df.plot(ax=axes[6],lw=1,title='KF micro-gScores')
-            ols_gscores_df = pd.DataFrame({'OLS-micro-gScores': df_gscores.OLS[0:mtd5y]})
-            ols_gscores_df = ols_gscores_df.set_index(df_gscores.Date)
-            ols_gscores_df.plot(ax=axes[7],lw=1,title='OLS micro-gScores')
-            mfi_gscores_df = pd.DataFrame({'MFI-micro-gScores': df_gscores.MFI[0:mtd5y]})
-            mfi_gscores_df = mfi_gscores_df.set_index(df_gscores.Date)
-            mfi_gscores_df.plot(ax=axes[8],lw=1,title='MFI micro-gScores')
-            stoch_gscores_df = pd.DataFrame({'Stoch-micro-gScores': df_gscores.Stoch[0:mtd5y]})
-            stoch_gscores_df = stoch_gscores_df.set_index(df_gscores.Date)
-            stoch_gscores_df.plot(ax=axes[9],lw=1,title='Stoch micro-gScores')
-            lsr_gscores_df = pd.DataFrame({'Local-Support-Resistance-micro-gScores': df_gscores.LSR[0:mtd5y]})
-            lsr_gscores_df = lsr_gscores_df.set_index(df_gscores.Date)
-            lsr_gscores_df.plot(ax=axes[10],lw=1,title='LSR micro-gScores')
-            cecs_gscores_df = pd.DataFrame({'CECS-micro-gScores': df_gscores.CECS[0:mtd5y]})
-            cecs_gscores_df = cecs_gscores_df.set_index(df_gscores.Date)
-            cecs_gscores_df.plot(ax=axes[11],lw=1,title='CECS micro-gScores')
+                if (logo_file_found):
+                    #Attach the logo to figure
+                    #Precise location seems to not work on some platforms so place it at default location
+                    #Depending on the origin, it will be at lower or upper left corner
+                    plt.figimage(logo_data)
 
-            if (logo_file_found):
-                #Attach the logo to figure
-                #Precise location seems to not work on some platforms so place it at default location
-                #Depending on the origin, it will be at lower or upper left corner
-                plt.figimage(logo_data)
-
-            #Save figure for later reference
-            #Use PDF instead of png to save space
-            plt.savefig(path / f'{tsymbol}_gscores_charts.pdf', format='pdf')
-            plt.close(fig=None)
+                #Save figure for later reference
+                #Use PDF instead of png to save space
+                plt.savefig(path / f'{tsymbol}_gscores_charts.pdf', format='pdf')
+                plt.close(fig=None)
 
             return df_gscores
         except:
             print('\nERROR: gScores history failed for symbol ', tsymbol)
             return pd.DataFrame()
 
-    def save_gscores_history(self, tsymbol):
-        self.get_gscores_history(tsymbol)
+    def save_gscores_history(self, tsymbol, generate_charts=False):
+        self.get_gscores_history(tsymbol, generate_charts)

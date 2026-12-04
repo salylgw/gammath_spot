@@ -25,12 +25,6 @@ import os
 from pathlib import Path
 import pandas as pd
 import numpy as np
-from sklearn.pipeline import make_pipeline
-from sklearn.model_selection import (TimeSeriesSplit, GridSearchCV)
-from sklearn.preprocessing import StandardScaler
-from sklearn.linear_model import SGDRegressor
-from sklearn.metrics import (r2_score, make_scorer)
-from matplotlib import pyplot as plt
 try:
     from gammath_spot import gammath_utils as gut
 except:
@@ -82,6 +76,12 @@ class GPEP:
         return projected_df
 
     def do_sgd_regression(self, prices, single):
+        #Unused function: import sklearn only when needed (it is unnecessarily expensive to import in each process when not needed)
+        from sklearn.pipeline import make_pipeline
+        from sklearn.model_selection import (TimeSeriesSplit, GridSearchCV)
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import SGDRegressor
+        from sklearn.metrics import (r2_score, make_scorer)
 
         mtdpy, mtd5y = gut.get_min_trading_days()
         prices_len = len(prices)
@@ -181,6 +181,9 @@ class GPEP:
 
 
     def get_moving_price_estimated_projection(self, tsymbol):
+        #Unused function: import matplotlib only when needed (it is unnecessarily expensive to import in each process when not needed)
+        from matplotlib import pyplot as plt
+
         mtdpy, mtd5y = gut.get_min_trading_days()
         tickers_dir = gut.get_tickers_dir()
 
@@ -283,6 +286,9 @@ class GPEP:
 
 
     def sp500_pep(self):
+        #Unused function: import matplotlib only when needed (it is unnecessarily expensive to import in each process) when not needed
+        from matplotlib import pyplot as plt
+
         mtdpy, mtd5y = gut.get_min_trading_days()
 
         #SP500-specific files are in ticker dir

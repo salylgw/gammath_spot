@@ -826,6 +826,12 @@ class Gammath_SPOT_GUI:
         self.scorer_button = ttk.Button(self.app_frame, text="Scorer", command=self.invoke_scorer, width=10)
         self.scorer_button.grid(row=curr_row, column=0)
 
+
+        #Optional charts generation for Scorer (off by default as it takes major chunk of processing time)
+        self.scorer_charts_var = BooleanVar(value=False)
+        self.scorer_charts_cb = ttk.Checkbutton(self.app_frame, text="Charts", variable=self.scorer_charts_var)
+        self.scorer_charts_cb.grid(row=curr_row, column=0, sticky=(E))
+
         #Progress bar for Analyzer/Scorer run
         curr_row += 1
         self.scorer_pb = ttk.Progressbar(self.app_frame, orient=HORIZONTAL, length=self.get_progress_bar_len_in_pixels(), maximum=(self.curr_watchlist_len+1), mode='indeterminate')
@@ -855,6 +861,12 @@ class Gammath_SPOT_GUI:
         curr_row += 1
         self.historian_button = ttk.Button(self.app_frame, text="Historian", command=self.invoke_historian, width=10)
         self.historian_button.grid(row=curr_row, column=0)
+
+
+        #Optional charts generation for Historian (off by default as it is takes major chunk of processing time)
+        self.historian_charts_var = BooleanVar(value=False)
+        self.historian_charts_cb = ttk.Checkbutton(self.app_frame, text="Charts", variable=self.historian_charts_var)
+        self.historian_charts_cb.grid(row=curr_row, column=0, sticky=(E))
 
         #Progress bar for Historian run
         curr_row += 1
@@ -888,6 +900,8 @@ class Gammath_SPOT_GUI:
         self.historian_button.state([state_value])
         self.backtester_button.state([state_value])
         self.screener_button.state([state_value])
+        self.scorer_charts_cb.state([state_value])
+        self.historian_charts_cb.state([state_value])
 
     def update_results_browser_button_state(self, state):
 
@@ -972,7 +986,7 @@ class Gammath_SPOT_GUI:
         #Launch Analyzer/Scorer tool thread
         self.gscorer = gsas.GSCORER()
         base_file_name = os.path.basename(self.curr_watchlist)
-        self.gscorer.launch_analyzer_and_scorer_thread(base_file_name, self.msg_queue)
+        self.gscorer.launch_analyzer_and_scorer_thread(base_file_name, self.msg_queue, self.scorer_charts_var.get())
 
 
     def invoke_projector(self):
@@ -997,7 +1011,7 @@ class Gammath_SPOT_GUI:
         #Launch Historian tool thread
         self.ghistorian = gsgh.GHISTORIAN()
         base_file_name = os.path.basename(self.curr_watchlist)
-        self.ghistorian.launch_historian_thread(base_file_name, self.msg_queue)
+        self.ghistorian.launch_historian_thread(base_file_name, self.msg_queue, self.historian_charts_var.get())
 
     def invoke_backtester(self):
         #Disable tools buttons and start progress bar
