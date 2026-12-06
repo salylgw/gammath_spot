@@ -27,6 +27,8 @@ import numpy as np
 
 #Get weekly lows and higs
 def get_weekly_lows_and_highs(df):
+    #Array element access is faster than repeated df.Close[i]
+    close = df.Close.to_numpy()
 
     WEEKLY_TRADING_DAYS = 5
     df_len = len(df)
@@ -40,16 +42,16 @@ def get_weekly_lows_and_highs(df):
     curr_lowest_val_index = i
     weekly_low_indices = []
     while (i >= end_index):
-        price = df.Close[i]
+        price = close[i]
         if ((not curr_lowest) or (curr_lowest > price)):
             curr_lowest = price
             curr_lowest_val_index = i
 
         if (not (i % WEEKLY_TRADING_DAYS)):
             if (i > end_index):
-                while ((i > end_index) and (curr_lowest > df.Close[i-1])):
+                while ((i > end_index) and (curr_lowest > close[i-1])):
                     i -= 1
-                    curr_lowest = df.Close[i]
+                    curr_lowest = close[i]
                     curr_lowest_val_index = i
 
             if (prev_lowest_val_index != curr_lowest_val_index):
@@ -61,20 +63,10 @@ def get_weekly_lows_and_highs(df):
 
     #Save weekly lows in a data frame
     lmli_len = len(weekly_low_indices)
-    df_lows = pd.DataFrame(columns=['OI', 'Date', 'Close'], index=pd.RangeIndex(lmli_len))
-    df_lows_count = 0
-
-    #Save it in correct order
-    if (lmli_len):
-        start_index = (lmli_len-1)
-        end_index = 0
-        i = start_index
-        while (i >= end_index):
-            df_lows.loc[df_lows_count, "OI"] = weekly_low_indices[i]
-            df_lows.loc[df_lows_count, "Date"] = df.Date[weekly_low_indices[i]]
-            df_lows.loc[df_lows_count, "Close"] = df.Close[weekly_low_indices[i]]
-            df_lows_count += 1
-            i -= 1
+    #Save it in correct order. Build columns in one shot instead of row-by-row .loc writes
+    ordered_indices = weekly_low_indices[::-1]
+    dates = df.Date.to_numpy()
+    df_lows = pd.DataFrame({'OI': ordered_indices, 'Date': [dates[k] for k in ordered_indices], 'Close': [close[k] for k in ordered_indices]}, index=pd.RangeIndex(lmli_len), dtype=object)
 
     #Weekly Highs
     start_index = (df_len-1)
@@ -85,16 +77,16 @@ def get_weekly_lows_and_highs(df):
     curr_highest_val_index = i
     weekly_high_indices = []
     while (i >= end_index):
-        price = df.Close[i]
+        price = close[i]
         if ((not curr_highest) or (curr_highest < price)):
             curr_highest = price
             curr_highest_val_index = i
 
         if (not (i % WEEKLY_TRADING_DAYS)):
             if (i > end_index):
-                while ((i > end_index) and (curr_highest < df.Close[i-1])):
+                while ((i > end_index) and (curr_highest < close[i-1])):
                     i -= 1
-                    curr_highest = df.Close[i]
+                    curr_highest = close[i]
                     curr_highest_val_index = i
 
             if (prev_highest_val_index != curr_highest_val_index):
@@ -106,35 +98,25 @@ def get_weekly_lows_and_highs(df):
 
     #Save weekly highs in a dataframe
     lmhi_len = len(weekly_high_indices)
-    df_highs = pd.DataFrame(columns=['OI', 'Date', 'Close'], index=pd.RangeIndex(lmhi_len))
-    df_highs_count = 0
-
-    #Save it in correct order
-    if (lmhi_len):
-        start_index = (lmhi_len-1)
-        end_index = 0
-        i = start_index
-        while (i >= end_index):
-            df_highs.loc[df_highs_count, "OI"] = weekly_high_indices[i]
-            df_highs.loc[df_highs_count, "Date"] = df.Date[weekly_high_indices[i]]
-            df_highs.loc[df_highs_count, "Close"] = df.Close[weekly_high_indices[i]]
-            df_highs_count += 1
-            i -= 1
-
+    #Save it in correct order. Build columns in one shot instead of row-by-row .loc writes
+    ordered_indices = weekly_high_indices[::-1]
+    dates = df.Date.to_numpy()
+    df_highs = pd.DataFrame({'OI': ordered_indices, 'Date': [dates[k] for k in ordered_indices], 'Close': [close[k] for k in ordered_indices]}, index=pd.RangeIndex(lmhi_len), dtype=object)
 
     return df_lows, df_highs
 
 
 def get_closer_lp2(df, lp2_index):
+    close = df.Close.to_numpy()
 
     df_len = len(df)
     j = (df_len-1)
-    val = df.Close[j]
+    val = close[j]
     while (j > lp2_index):
-        if (df.Close[j-1] < val):
-            while ((j > lp2_index) and (df.Close[j-1] < val)):
+        if (close[j-1] < val):
+            while ((j > lp2_index) and (close[j-1] < val)):
                 j -= 1
-                val = df.Close[j]
+                val = close[j]
             lp2_index = j
             break
         j -= 1
@@ -142,15 +124,16 @@ def get_closer_lp2(df, lp2_index):
     return lp2_index
 
 def get_closer_lp1(df, lp1_index, lp2_index):
+    close = df.Close.to_numpy()
 
     df_len = len(df)
     j = lp2_index
-    val = df.Close[j]
+    val = close[j]
     while (j > lp1_index):
-        if (df.Close[j-1] < val):
-            while ((j > lp1_index) and (df.Close[j-1] < val)):
+        if (close[j-1] < val):
+            while ((j > lp1_index) and (close[j-1] < val)):
                 j -= 1
-                val = df.Close[j]
+                val = close[j]
             lp1_index = j
             break
         j -= 1
@@ -158,14 +141,15 @@ def get_closer_lp1(df, lp1_index, lp2_index):
     return lp1_index
 
 def get_closer_hp2(df, hp2_index):
+    close = df.Close.to_numpy()
     df_len = len(df)
     j = (df_len-1)
-    val = df.Close[j]
+    val = close[j]
     while (j > hp2_index):
-        if (df.Close[j-1] > val):
-            while ((j > hp2_index) and (df.Close[j-1] > val)):
+        if (close[j-1] > val):
+            while ((j > hp2_index) and (close[j-1] > val)):
                 j -= 1
-                val = df.Close[j]
+                val = close[j]
             hp2_index = j
             break
         j -= 1
@@ -173,13 +157,14 @@ def get_closer_hp2(df, hp2_index):
     return hp2_index
 
 def get_closer_hp1(df, hp1_index, hp2_index):
+    close = df.Close.to_numpy()
     j = hp2_index
-    val = df.Close[j]
+    val = close[j]
     while (j > hp1_index):
-        if (df.Close[j-1] > val):
-            while ((j > hp1_index) and (df.Close[j-1] > val)):
+        if (close[j-1] > val):
+            while ((j > hp1_index) and (close[j-1] > val)):
                 j -= 1
-                val = df.Close[j]
+                val = close[j]
             hp1_index = j
             break
         j -= 1
@@ -188,11 +173,12 @@ def get_closer_hp1(df, hp1_index, hp2_index):
 
 #Update support line if there are any crossing points
 def draw_correct_support_line(df, lp1_index, lp2_index):
+    close = df.Close.to_numpy()
 
     df_len = len(df)
 
-    lp1 = df.Close[lp1_index]
-    lp2 = df.Close[lp2_index]
+    lp1 = close[lp1_index]
+    lp2 = close[lp2_index]
 
     #Calculate slope for line between lp1 and lp2
     if (lp1_index == lp2_index):
@@ -207,7 +193,7 @@ def draw_correct_support_line(df, lp1_index, lp2_index):
     j = (df_len-1)
     ignore_lp1 = False
     while (j > lp2_index):
-        val = df.Close[j]
+        val = close[j]
         interim_lp = ((support_line_slope*j) + support_line_c)
         if (val < interim_lp):
             ignore_lp1 = True
@@ -223,7 +209,7 @@ def draw_correct_support_line(df, lp1_index, lp2_index):
         j = (lp2_index-1)
         found_new_point = False
         while (j > lp1_index):
-            val = df.Close[j]
+            val = close[j]
             interim_lp = ((support_line_slope*j) + support_line_c)
             if (val < interim_lp):
                 support_line_slope = 0
@@ -238,9 +224,10 @@ def draw_correct_support_line(df, lp1_index, lp2_index):
 
 #Update resistance line if there are any crossing points
 def draw_correct_resistance_line(df, hp1_index, hp2_index):
+    close = df.Close.to_numpy()
     df_len = len(df)
-    hp1 = df.Close[hp1_index]
-    hp2 = df.Close[hp2_index]
+    hp1 = close[hp1_index]
+    hp2 = close[hp2_index]
     #Calculate slope for line connecting hp1 and hp2
     if (hp1_index == hp2_index):
         resistance_line_slope = 0
@@ -254,7 +241,7 @@ def draw_correct_resistance_line(df, hp1_index, hp2_index):
     j = (df_len-1)
     ignore_hp1 = False
     while (j > hp2_index):
-        val = df.Close[j]
+        val = close[j]
         interim_lp = ((resistance_line_slope*j) + resistance_line_c)
         if (val > interim_lp):
             ignore_hp1 = True
@@ -269,7 +256,7 @@ def draw_correct_resistance_line(df, hp1_index, hp2_index):
         #Check between hp1_index and hp2_index
         j = (hp2_index-1)
         while (j > hp1_index):
-            val = df.Close[j]
+            val = close[j]
             interim_lp = ((resistance_line_slope*j) + resistance_line_c)
             if (val > interim_lp):
                 hp1 = hp2
@@ -294,16 +281,6 @@ def draw_trend_charts(tsymbol, path, df, sr_df, y_support_series, y_resistance_s
     current_support_level_x = sr_df['CS_X'][0]
     current_resistance_level_y = sr_df['CR_Y'][0]
     current_resistance_level_x = sr_df['CR_X'][0]
-
-    #Draw the charts
-    figure, axes = plt.subplots(nrows=1, figsize=(14, 10))
-
-    #Get DPI for the figure
-    charts_dpi = figure.get_dpi()
-
-    #Get the width and height in pixels for the figure
-    charts_pw = figure.get_figwidth() * charts_dpi
-    charts_ph = figure.get_figheight() * charts_dpi
 
     logo_file_found = True
 
@@ -331,8 +308,7 @@ def draw_trend_charts(tsymbol, path, df, sr_df, y_support_series, y_resistance_s
     plt.legend()
 
     #We need to keep some distance between annotations to avoid overlap when
-    #points are too close to each other. However, the distance seems to get
-    #disproportionate.
+    #points are too close to each other. However, the distance seems to get disproportionate.
     #Using arrowprops to clarify which text corresponds to which point
 
     #Support level
@@ -354,8 +330,10 @@ def draw_trend_charts(tsymbol, path, df, sr_df, y_support_series, y_resistance_s
     plt.savefig(path / f'{tsymbol}_tc.pdf', format='pdf')
     plt.close(fig=None)
 
+
 #Compute current estimated moving support and resistance level
 def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=False):
+    close = df.Close.to_numpy()
 
     #Get stock history length
     df_len=len(df)
@@ -364,7 +342,7 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
     end_index = df_len
 
     #last price
-    lcp = df.Close[df_len-1]
+    lcp = close[df_len-1]
 
     #Get lows and highs for each week
     df_lows, df_highs = get_weekly_lows_and_highs(df)
@@ -420,8 +398,8 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
         if (support_line_slope and (lcp > lp)):
             #Relevant line. Check if interim points are all less than line points
             lp1_index, lp2_index, support_line_slope, support_line_c = draw_correct_support_line(df, lp1_index, lp2_index)
-            lp2 = df.Close[lp2_index]
-            lp1 = df.Close[lp1_index]
+            lp2 = close[lp2_index]
+            lp1 = close[lp1_index]
             #project y-value for last x-value
             lp = ((support_line_slope*(df_len-1)) + support_line_c)
 
@@ -441,26 +419,26 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
                     #Find a closer lp2
                     lp2_index = get_closer_lp2(df, lp2_index)
                     start_point = lp2_index
-                    start_value = df.Close[lp2_index]
+                    start_value = close[lp2_index]
         else: #Check if lp1 or lp2 qualify
             support_line_slope = 0 #Flat line
-            lp2 = df.Close[orig_lp2_index]
+            lp2 = close[orig_lp2_index]
             lp2_index = orig_lp2_index
-            lp1 = df.Close[orig_lp1_index]
+            lp1 = close[orig_lp1_index]
             lp1_index = orig_lp1_index
             #Find a closer lp2
             lp2_index = get_closer_lp2(df, lp2_index)
             if (lp2_index != orig_lp2_index):
-                lp2 = df.Close[lp2_index]
+                lp2 = close[lp2_index]
                 lp1_index = orig_lp2_index
-                lp1 = df.Close[lp1_index]
+                lp1 = close[lp1_index]
 
             diff_lp2 = (lcp - lp2)
 
             #Find a closer lp1
             lp1_index = get_closer_lp1(df, lp1_index, lp2_index)
             if (lp1_index != orig_lp1_index):
-                lp1 = df.Close[lp1_index]
+                lp1 = close[lp1_index]
 
             diff_lp1 = (lcp - lp1)
 
@@ -494,14 +472,14 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
         i = lp2_index
         while (i>=0):
             #We want the val to be less than last price
-            if (df.Close[i] < lcp):
-                while ((i >= 1) and (df.Close[i-1] < df.Close[i])):
+            if (close[i] < lcp):
+                while ((i >= 1) and (close[i-1] < close[i])):
                     i -= 1
-                if (diff_2p > (lcp-df.Close[i])):
+                if (diff_2p > (lcp-close[i])):
                     #Our line is farther so pick this point for flat line
                     support_line_slope = 0
                     #Use these coordinates
-                    start_value = df.Close[i]
+                    start_value = close[i]
                     start_point = i
                 break
             i -= 1
@@ -551,8 +529,8 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
         if (resistance_line_slope and (lcp < lp)):
             #Relevant line. Check if interim points are all less than line points
             hp1_index, hp2_index, resistance_line_slope, resistance_line_c = draw_correct_resistance_line(df, hp1_index, hp2_index)
-            hp2 = df.Close[hp2_index]
-            hp1 = df.Close[hp1_index]
+            hp2 = close[hp2_index]
+            hp1 = close[hp1_index]
             #project y-value for last x-value
             lp = ((resistance_line_slope*(df_len-1)) + resistance_line_c)
 
@@ -572,12 +550,12 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
                     #Find a closer hp2
                     hp2_index = get_closer_hp2(df, hp2_index)
                     start_point = hp2_index
-                    start_value = df.Close[hp2_index]
+                    start_value = close[hp2_index]
         else: #Check if hp1 or hp2 can be used
             resistance_line_slope = 0
-            hp2 = df.Close[orig_hp2_index]
+            hp2 = close[orig_hp2_index]
             hp2_index = orig_hp2_index
-            hp1 = df.Close[orig_hp1_index]
+            hp1 = close[orig_hp1_index]
             hp1_index = orig_hp1_index
             if (hp2 > lcp):
                 #Find a closer hp2
@@ -585,7 +563,7 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
                 if (hp2_index != orig_hp2_index):
                     hp1 = hp2
                     hp1_index = orig_hp2_index
-                    hp2 = df.Close[hp2_index]
+                    hp2 = close[hp2_index]
 
             diff_hp2 = (hp2 - lcp)
 
@@ -593,7 +571,7 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
                 #Find a closer hp1
                 hp1_index = get_closer_hp1(df, hp1_index, hp2_index)
                 if (hp1_index != orig_hp1_index):
-                    hp1 = df.Close[hp1_index]
+                    hp1 = close[hp1_index]
 
             diff_hp1 = (hp1 - lcp)
 
@@ -625,14 +603,14 @@ def compute_support_and_resistance_levels(tsymbol, path, df, generate_charts=Fal
         i = hp2_index
         while (i>=0):
             #We want the val to be more than last price
-            if (df.Close[i] > lcp):
-                while ((i >= 1) and (df.Close[i-1] > df.Close[i])):
+            if (close[i] > lcp):
+                while ((i >= 1) and (close[i-1] > close[i])):
                     i -= 1
-                if (diff_2p > (df.Close[i]-lcp)):
+                if (diff_2p > (close[i]-lcp)):
                     #Our line is farther so pick this point for flat line
                     resistance_line_slope = 0
                     #Use these coordinates
-                    start_value = df.Close[i]
+                    start_value = close[i]
                     start_point = i
                 break
             i -= 1
