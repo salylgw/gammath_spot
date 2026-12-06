@@ -219,17 +219,18 @@ class GSA:
             print('\nERROR: generating signals from OLS data ', tsymbol, ': ', sys.exc_info()[0])
 
         # Probability signals
-        try:
-            probability_score = 0
-            prob_max_score = 10
-            probability_log = ''
+        if need_signals_info:
+            try:
+                probability_score = 0
+                prob_max_score = 10
+                probability_log = ''
 
-            probability_score, prob_max_score, probability_log = gproba.get_probabilty_signals(tsymbol, df, path)
-            prob_final_score = round((probability_score/prob_max_score), 3)
-        except RuntimeError:
-            print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
-        except ValueError:
-            print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
+                #Probability signals are informational only (not part of SH_gScore) so skip when signals info isn't needed (e.g. gScores history)
+                probability_score, prob_max_score, probability_log = gproba.get_probabilty_signals(tsymbol, df, path)
+            except RuntimeError:
+                print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
+            except ValueError:
+                print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
 
         #Current environment confidence score
         try:
