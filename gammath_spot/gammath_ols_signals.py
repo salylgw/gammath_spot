@@ -171,16 +171,16 @@ def get_ols_signals(tsymbol, df, path):
     mp_5y = 0
     tp_5y = 0
 
-    ls_1y_ndiff_series = pd.Series(np.nan, pd.RangeIndex(resid_1y_len))
+    ls_1y_ndiff_series = np.full(resid_1y_len, np.nan)
     ls_1y_ndiff_count_index = 0
 
-    ls_1y_pdiff_series = pd.Series(np.nan, pd.RangeIndex(resid_1y_len))
+    ls_1y_pdiff_series = np.full(resid_1y_len, np.nan)
     ls_1y_pdiff_count_index = 0
 
-    ls_5y_ndiff_series = pd.Series(np.nan, pd.RangeIndex(resid_5y_len))
+    ls_5y_ndiff_series = np.full(resid_5y_len, np.nan)
     ls_5y_ndiff_count_index = 0
 
-    ls_5y_pdiff_series = pd.Series(np.nan, pd.RangeIndex(resid_5y_len))
+    ls_5y_pdiff_series = np.full(resid_5y_len, np.nan)
     ls_5y_pdiff_count_index = 0
 
     #Get info on biggest 1y diff
@@ -196,8 +196,8 @@ def get_ols_signals(tsymbol, df, path):
             ls_1y_pdiff_series[ls_1y_pdiff_count_index] = curr_1y_pdiff
             ls_1y_pdiff_count_index += 1
 
-    ls_1y_ndiff_series = ls_1y_ndiff_series.dropna(how='all')
-    ls_1y_pdiff_series = ls_1y_pdiff_series.dropna(how='all')
+    ls_1y_ndiff_series = pd.Series(ls_1y_ndiff_series).dropna(how='all')
+    ls_1y_pdiff_series = pd.Series(ls_1y_pdiff_series).dropna(how='all')
 
     if (residual_1y <= 0):
         #Get 1y percentile values for -ve residuals
@@ -224,8 +224,8 @@ def get_ols_signals(tsymbol, df, path):
                 ls_5y_pdiff_series[ls_5y_pdiff_count_index] = curr_5y_pdiff
                 ls_5y_pdiff_count_index += 1
 
-    ls_5y_ndiff_series = ls_5y_ndiff_series.dropna(how='all')
-    ls_5y_pdiff_series = ls_5y_pdiff_series.dropna(how='all')
+    ls_5y_ndiff_series = pd.Series(ls_5y_ndiff_series).dropna(how='all')
+    ls_5y_pdiff_series = pd.Series(ls_5y_pdiff_series).dropna(how='all')
 
     if (residual_5y <= 0):
         #Get 5y percentile values for -ve residuals

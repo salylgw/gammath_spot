@@ -45,8 +45,10 @@ def get_price_dir_probability(df):
     # Step 2: Get "at least" count for 'i' number of up/down days to show count for 'i' or more number of up/down days
 
     #Get historical exact number of only-n-days up/down days
+    #Numpy array for fast element access in the loop
+    prices_na = prices.to_numpy()
     for i in range(1, prices_len):
-        if (prices[i-1] <= prices[i]): #equal or rising
+        if (prices_na[i-1] <= prices_na[i]): #equal or rising
 
             total_up_days += 1
 
@@ -56,7 +58,7 @@ def get_price_dir_probability(df):
 
             last_rising_days_count += 1
 
-        elif (prices[i-1] > prices[i]): #falling
+        elif (prices_na[i-1] > prices_na[i]): #falling
 
             total_down_days += 1
 

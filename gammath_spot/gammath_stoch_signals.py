@@ -18,6 +18,7 @@
 __author__ = 'Salyl Bhagwat'
 __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
+#Micro gScore for stochastic oscillator
 import pandas as pd
 #from talib import STOCH
 try:
@@ -76,9 +77,12 @@ def get_stochastics_slow_signals(tsymbol, df):
 
     last_crossover_index = 0
 
+    #Numpy arrays for fast element access in the loop
+    slowk_na = slowk.to_numpy()
+    slowd_na = slowd.to_numpy()
     for i in range(stoch_len-1):
         #Detect crossovers
-        if (((slowk[i] < slowd[i]) and (slowk[i+1] > slowd[i+1])) or ((slowk[i] > slowd[i]) and (slowk[i+1] < slowd[i+1]))):
+        if (((slowk_na[i] < slowd_na[i]) and (slowk_na[i+1] > slowd_na[i+1])) or ((slowk_na[i] > slowd_na[i]) and (slowk_na[i+1] < slowd_na[i+1]))):
             last_crossover_index = i+1
 
     #Get crossover date

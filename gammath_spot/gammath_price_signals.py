@@ -57,14 +57,16 @@ def get_price_signals(tsymbol, df):
     last_rising_days_count = 0
     max_rising_days_count = 0
 
-    price_consec_falling_days_count_series = pd.Series(np.nan, pd.RangeIndex(prices_len))
+    price_consec_falling_days_count_series = np.full(prices_len, np.nan)
     price_consec_falling_days_count_index = 0
 
-    price_consec_rising_days_count_series = pd.Series(np.nan, pd.RangeIndex(prices_len))
+    price_consec_rising_days_count_series = np.full(prices_len, np.nan)
     price_consec_rising_days_count_index = 0
 
+    #Numpy array for fast element access in the loop
+    prices_na = prices.to_numpy()
     for i in range(prices_len-1):
-        if (prices[i] > prices[i+1]):
+        if (prices_na[i] > prices_na[i+1]):
             last_falling_days_count += 1
 
             if (last_rising_days_count > 0):
@@ -76,7 +78,7 @@ def get_price_signals(tsymbol, df):
 
             if (last_falling_days_count > max_falling_days_count):
                 max_falling_days_count = last_falling_days_count
-        elif (prices[i] < prices[i+1]):
+        elif (prices_na[i] < prices_na[i+1]):
             last_rising_days_count += 1
 
             if (last_falling_days_count > 0):
@@ -92,11 +94,11 @@ def get_price_signals(tsymbol, df):
             last_falling_days_count = 0
             last_rising_days_count = 0
 
-    price_consec_falling_days_count_series = price_consec_falling_days_count_series.dropna()
+    price_consec_falling_days_count_series = pd.Series(price_consec_falling_days_count_series).dropna()
 
     #Lower counts will be too many so drop them to get approx percentile past lower numbers
     price_consec_falling_days_count_series = price_consec_falling_days_count_series.drop_duplicates()
-    price_consec_rising_days_count_series = price_consec_rising_days_count_series.dropna()
+    price_consec_rising_days_count_series = pd.Series(price_consec_rising_days_count_series).dropna()
 
     #Lower counts will be too many so drop them to get approx percentile past lower numbers
     price_consec_rising_days_count_series = price_consec_rising_days_count_series.drop_duplicates()

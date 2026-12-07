@@ -66,21 +66,23 @@ def get_macd_signals(tsymbol, df, path):
     last_buy_signal_index = 0
     last_sell_signal_index = 0
 
-    macd_neg_days_count_series = pd.Series(np.nan, pd.RangeIndex(macd_len))
+    macd_neg_days_count_series = np.full(macd_len, np.nan)
     macd_neg_days_count_index = 0
 
-    macd_pos_days_count_series = pd.Series(np.nan, pd.RangeIndex(macd_len))
+    macd_pos_days_count_series = np.full(macd_len, np.nan)
     macd_pos_days_count_index = 0
 
-    macd_neg_diff_count_series = pd.Series(np.nan, pd.RangeIndex(macd_len))
+    macd_neg_diff_count_series = np.full(macd_len, np.nan)
     macd_neg_diff_count_index = 0
 
-    macd_pos_diff_count_series = pd.Series(np.nan, pd.RangeIndex(macd_len))
+    macd_pos_diff_count_series = np.full(macd_len, np.nan)
     macd_pos_diff_count_index = 0
 
     #Maintain the count and diff when MACD indicates -ve trend and +ve trend
+    #Numpy array for fast element access in the loop
+    macd_histogram_na = macd_histogram.to_numpy()
     for i in range(macd_len-1):
-        if ((macd_histogram[i] <= 0) and (macd_histogram[i+1] > 0)):
+        if ((macd_histogram_na[i] <= 0) and (macd_histogram_na[i+1] > 0)):
             #Buy signal
             if (curr_days_in_negative > 0):
                 macd_neg_days_count_series[macd_neg_days_count_index] = curr_days_in_negative
@@ -89,10 +91,10 @@ def get_macd_signals(tsymbol, df, path):
             curr_days_in_positive = 1
             curr_days_in_negative = 0
             last_buy_signal_index = i+1
-            curr_macd_pdiff = round(macd_histogram[i+1], 3)
+            curr_macd_pdiff = round(macd_histogram_na[i+1], 3)
             macd_pos_diff_count_series[macd_pos_diff_count_index] = curr_macd_pdiff
             macd_pos_diff_count_index += 1
-        elif ((macd_histogram[i] >= 0) and (macd_histogram[i+1] < 0)):
+        elif ((macd_histogram_na[i] >= 0) and (macd_histogram_na[i+1] < 0)):
             #Sell signal
 
             if (curr_days_in_positive > 0):
@@ -102,27 +104,27 @@ def get_macd_signals(tsymbol, df, path):
             curr_days_in_negative = 1
             curr_days_in_positive = 0
             last_sell_signal_index = i+1
-            curr_macd_ndiff = round(abs(macd_histogram[i+1]), 3)
+            curr_macd_ndiff = round(abs(macd_histogram_na[i+1]), 3)
             macd_neg_diff_count_series[macd_neg_diff_count_index] = curr_macd_ndiff
             macd_neg_diff_count_index += 1
         else:
             if (curr_days_in_positive != 0):
                 curr_days_in_positive += 1
-                curr_macd_pdiff = round(macd_histogram[i+1], 3)
+                curr_macd_pdiff = round(macd_histogram_na[i+1], 3)
                 macd_pos_diff_count_series[macd_pos_diff_count_index] = curr_macd_pdiff
                 macd_pos_diff_count_index += 1
             elif (curr_days_in_negative != 0):
                 curr_days_in_negative += 1
-                curr_macd_ndiff = round(abs(macd_histogram[i+1]), 3)
+                curr_macd_ndiff = round(abs(macd_histogram_na[i+1]), 3)
                 macd_neg_diff_count_series[macd_neg_diff_count_index] = curr_macd_ndiff
                 macd_neg_diff_count_index += 1
 
     #Drop nans
-    macd_neg_days_count_series = macd_neg_days_count_series.dropna()
-    macd_neg_diff_count_series = macd_neg_diff_count_series.dropna()
+    macd_neg_days_count_series = pd.Series(macd_neg_days_count_series).dropna()
+    macd_neg_diff_count_series = pd.Series(macd_neg_diff_count_series).dropna()
 
-    macd_pos_days_count_series = macd_pos_days_count_series.dropna()
-    macd_pos_diff_count_series = macd_pos_diff_count_series.dropna()
+    macd_pos_days_count_series = pd.Series(macd_pos_days_count_series).dropna()
+    macd_pos_diff_count_series = pd.Series(macd_pos_diff_count_series).dropna()
 
     #Buy/Sell signal moment is only a small part of the equation; No scoring on the start of the indication
 

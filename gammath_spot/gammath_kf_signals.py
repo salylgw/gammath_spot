@@ -102,11 +102,11 @@ def get_kf_state_means(tsymbol, df):
     curr_below_mean_count = 0
     curr_above_mean_count = 0
 
-    #init the below mean count PD series
-    kf_below_mean_count_series = pd.Series(np.nan, pd.RangeIndex(sm_len))
+    #init the below mean count series
+    kf_below_mean_count_series = np.full(sm_len, np.nan)
 
-    #init the above mean count PD series
-    kf_above_mean_count_series = pd.Series(np.nan, pd.RangeIndex(sm_len))
+    #init the above mean count series
+    kf_above_mean_count_series = np.full(sm_len, np.nan)
 
     kf_below_mean_count_index = 0
     kf_above_mean_count_index = 0
@@ -115,17 +115,20 @@ def get_kf_state_means(tsymbol, df):
     kf_pos_diff_index = 0
     curr_diff = 0
 
-    #Init the -ve diff PD series
-    kf_neg_diff_series = pd.Series(np.nan, pd.RangeIndex(sm_len))
+    #Init the -ve diff series
+    kf_neg_diff_series = np.full(sm_len, np.nan)
 
-    #Init the +ve diff PD series
-    kf_pos_diff_series = pd.Series(np.nan, pd.RangeIndex(sm_len))
+    #Init the +ve diff series
+    kf_pos_diff_series = np.full(sm_len, np.nan)
 
     #Collect historical below/above mean days and diff stats (ignoring first 20 entries as means aren't at the desired values)
+    #Numpy arrays for fast element access in the loop
+    prices_na = prices.to_numpy()
+    ds_sm_a = ds_sm.to_numpy()
     for i in range(20, sm_len):
 
-        price = prices[i]
-        sm = ds_sm[i]
+        price = prices_na[i]
+        sm = ds_sm_a[i]
 
         if (price <= sm):
             #Price is below state mean
@@ -160,8 +163,8 @@ def get_kf_state_means(tsymbol, df):
                 kf_below_mean_count_index += 1
                 curr_below_mean_count = 0
 
-    kf_neg_diff_series = kf_neg_diff_series.dropna()
-    kf_pos_diff_series = kf_pos_diff_series.dropna()
+    kf_neg_diff_series = pd.Series(kf_neg_diff_series).dropna()
+    kf_pos_diff_series = pd.Series(kf_pos_diff_series).dropna()
 
     #Use current diff to factor into dip score based on which quantile it falls in
     if (curr_below_mean_count > 0):
@@ -218,8 +221,8 @@ def get_kf_state_means(tsymbol, df):
 
         kf_max_score += 3
 
-    kf_below_mean_count_series = kf_below_mean_count_series.dropna()
-    kf_above_mean_count_series = kf_above_mean_count_series.dropna()
+    kf_below_mean_count_series = pd.Series(kf_below_mean_count_series).dropna()
+    kf_above_mean_count_series = pd.Series(kf_above_mean_count_series).dropna()
 
     #Compute buy/sell scores based on where current below mean count falls in 25, 50, 75 percentile
     if (curr_below_mean_count > 0):

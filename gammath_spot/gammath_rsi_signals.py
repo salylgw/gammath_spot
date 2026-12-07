@@ -28,7 +28,7 @@ try:
     from gammath_spot.cgptgen_tilib import compute_rsi
 except:
     from cgptgen_tilib import compute_rsi
-
+#Micro gScore for RSI indicator
 def get_rsi_signals(tsymbol, df, path):
 
 #    RSI_TIME_PERIOD = 14
@@ -89,33 +89,35 @@ def get_rsi_signals(tsymbol, df, path):
 
     avg_oversold_days = 0
 
-    rsi_os_count_series = pd.Series(np.nan, pd.RangeIndex(rsi_len))
+    rsi_os_count_series = np.full(rsi_len, np.nan)
     rsi_os_count_index = 0
 
-    rsi_ob_count_series = pd.Series(np.nan, pd.RangeIndex(rsi_len))
+    rsi_ob_count_series = np.full(rsi_len, np.nan)
     rsi_ob_count_index = 0
 
     #Get oversold and overbought number of days stats
+    #Numpy arrays for fast element access in the loop
+    rsi_na = rsi.to_numpy()
     for i in range(rsi_len):
-        if (rsi[i] <= RSI_OVERSOLD_LEVEL):
+        if (rsi_na[i] <= RSI_OVERSOLD_LEVEL):
             curr_oversold_count += 1
             rsi_os_count_series[rsi_os_count_index] = curr_oversold_count
 
-        if (rsi[i] >= RSI_OVERBOUGHT_LEVEL):
+        if (rsi_na[i] >= RSI_OVERBOUGHT_LEVEL):
             curr_overbought_count += 1
             rsi_ob_count_series[rsi_ob_count_index] = curr_overbought_count
 
-        if ((rsi[i] > RSI_OVERSOLD_LEVEL) and (curr_oversold_count > 0)):
+        if ((rsi_na[i] > RSI_OVERSOLD_LEVEL) and (curr_oversold_count > 0)):
             rsi_os_count_index += 1
             curr_oversold_count = 0
 
-        if ((rsi[i] < RSI_OVERBOUGHT_LEVEL) and (curr_overbought_count > 0)):
+        if ((rsi_na[i] < RSI_OVERBOUGHT_LEVEL) and (curr_overbought_count > 0)):
             rsi_ob_count_index += 1
             curr_overbought_count = 0
 
 
-    rsi_os_count_series = rsi_os_count_series.dropna()
-    rsi_ob_count_series = rsi_ob_count_series.dropna()
+    rsi_os_count_series = pd.Series(rsi_os_count_series).dropna()
+    rsi_ob_count_series = pd.Series(rsi_ob_count_series).dropna()
 
     if (curr_oversold_count > 0):
         #Get percentile values for oversold days count
