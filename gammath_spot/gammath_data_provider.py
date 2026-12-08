@@ -38,8 +38,13 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 #    None/empty where documented) when data is unavailable.
 
 import warnings
-from pandas.errors import Pandas4Warning
-warnings.filterwarnings('ignore', category=Pandas4Warning)
+
+#Pandas4Warning only exists in pandas 3.x (Python 3.11+); skip the filter on older pandas
+try:
+    from pandas.errors import Pandas4Warning
+    warnings.filterwarnings('ignore', category=Pandas4Warning)
+except ImportError:
+    pass
 
 from io import StringIO
 import pandas as pd
