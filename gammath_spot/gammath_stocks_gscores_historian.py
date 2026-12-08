@@ -28,22 +28,43 @@ os.environ["NUMEXPR_NUM_THREADS"] = "1"
 import argparse
 import time
 import multiprocessing as mp
+from multiprocessing.connection import wait
 import threading, queue
 try:
     from gammath_spot import gammath_gscores_history as gsh
     from gammath_spot import gammath_utils as gut
-except:
+except ImportError:
     import gammath_gscores_history as gsh
     import gammath_utils as gut
 import pandas as pd
 import sys
+
+#Max seconds a single ticker history generation may take termination
+TIMEOUT = 240
+
+def do_ticker_history(sym, generate_charts):
+    #Runs in a child process. Report errors as text and a non-zero exit code
+    #so nothing needs to be pickled back to the parent
+    try:
+        gsh.GSH().save_gscores_history(sym, generate_charts)
+    except Exception as e:
+        print(f'Failed to process {sym}: {e}')
+        sys.exit(1)
+
+def kill_hung_proc(proc):
+    proc.terminate()
+    proc.join(timeout=10)
+    if proc.is_alive():
+        proc.kill()
+        proc.join()
+    proc.close()
 
 def run_historian(sf_name, info_queue, generate_charts=False):
 
     #Read the watchlist
     try:
         watch_list = pd.read_csv(sf_name)
-    except:
+    except Exception:
         print('ERROR: Failed to read watchlist. See sample_watchlist.csv for example')
 
         #Update progress bar (if any)
@@ -63,58 +84,71 @@ def run_historian(sf_name, info_queue, generate_charts=False):
 
         print(f'\n{cores_to_use} usable CPUs\n')
 
-        proc_handles = []
+        pending_tickers = [sym.strip() for sym in watch_list['Symbol']]
+        pending_tickers.reverse()
+        completed_tickers = 0
 
-        max_tickers = len(watch_list)
+        #One process per ticker, up to cores_to_use running at a time.
+        #Start the next ticker as soon as any running process exits (instead of waiting for a whole batch).
+        #Waiting on process sentinels (rather than using a Pool) means a crashed child can't hang the run.
+        active_procs = {}
+        try:
+            while (pending_tickers or active_procs):
+                while (pending_tickers and (len(active_procs) < cores_to_use)):
+                    sym = pending_tickers.pop()
+                    proc = mp.Process(target=do_ticker_history, args=(sym, generate_charts,))
+                    proc.start()
+                    active_procs[proc.sentinel] = (proc, sym, time.monotonic())
 
-        #Use one process per core so we can run core_to_use number of processes in parallel
-        start_index = 0
-        if (max_tickers > cores_to_use):
-            end_index = cores_to_use
-        else:
-            end_index = max_tickers
+                #Wakeup if any process exits or when oldest times out
+                curr_time = time.monotonic()
+                oldest_start = min(start for _, _, start in active_procs.values())
+                wait_timeout = max(0.0, TIMEOUT - (curr_time - oldest_start))
 
-        #Instances of GSH class
-        gsh_instances = []
+                #Finished processes
+                for sentinel in wait(list(active_procs), timeout=wait_timeout):
+                    proc, sym, _ = active_procs.pop(sentinel)
+                    proc.join()
+                    if (proc.exitcode != 0):
+                        print(f'ERROR: {sym} process exited with code {proc.exitcode}')
 
-        while (max_tickers):
-            for i in range(start_index, end_index):
-                sym = watch_list['Symbol'][i].strip()
-                tsymbol = f'{sym}'
+                    #Running out of resources so need to close handles and release resources
+                    proc.close()
+                    completed_tickers += 1
 
-                gsh_instances.append(gsh.GSH())
-                proc_handles.append(mp.Process(target=gsh_instances[i].save_gscores_history, args=(f'{sym}',generate_charts,)))
-                proc_handles[i].start()
 
-                max_tickers -= 1
+                #Kill hung processes (if any) that exceed timeout
+                curr_time = time.monotonic()
+                expired = [s for s, (_, _, start) in active_procs.items() if curr_time - start >= TIMEOUT]
+                for sentinel in expired:
+                    proc, sym, _ = active_procs.pop(sentinel)
+                    print(f'ERROR: {sym} timed out after {TIMEOUT}s. Terminating')
+                    kill_hung_proc(proc)
+                    completed_tickers += 1
 
-            for i in range(start_index, end_index):
-                proc_handles[i].join()
+                #Update progress bar
+                gut.send_msg_to_gui_if_thread(info_queue, 'Historian', completed_tickers)
 
-                #Delete the GSH instance
-                gsh_instance = gsh_instances[i]
-                gsh_instances[i] = 0
-                del gsh_instance
+        finally:
+            #Don't leave orphaned children behind if we bail out early
+            for proc, sym, _ in active_procs.values():
+                kill_hung_proc(proc)
 
-                #Running out of resources so need to close handles and release resources
-                proc_handles[i].close()
-
-            #Update progress bar (if any)
-            gut.send_msg_to_gui_if_thread(info_queue, 'Historian', end_index)
-
-            if (max_tickers):
-                start_index = end_index
-                if (max_tickers > cores_to_use):
-                    end_index += cores_to_use
-                else:
-                    end_index += max_tickers
-    except:
-        print('ERROR: gScores history generation failed')
+    except Exception as e:
+        print(f'ERROR: gScores history generation failed: {e}')
 
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Historian', 0)
 
     print('\nEnd Time: ', time.strftime('%x %X'), '\n')
+
+
+def positive_seconds(value):
+    seconds = float(value)
+    if (seconds <= 0):
+        raise argparse.ArgumentTypeError(f'timeout must be a positive number of seconds, got {value}')
+    return seconds
+
 
 def main():
     """
@@ -127,11 +161,11 @@ def main():
         parser.add_argument("watchlist", help="A CSV file as watchlist. e.g. sample_watchlist.csv")
         parser.add_argument("--generate_charts", action="store_true", help="Generate gScores history charts (PDFs) for each stock (slower; default is no charts)")
         args = parser.parse_args()
-
         #Get the watchlist file from pgm argument
         sf_name = args.watchlist
         run_historian(sf_name, None, args.generate_charts)
-    except:
+
+    except Exception:
         print('ERROR: Need valid watch list file name as one argument to this Program. See sample_watchlist.csv')
 
 class GHISTORIAN:
