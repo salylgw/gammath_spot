@@ -18,34 +18,37 @@
 __author__ = 'Salyl Bhagwat'
 __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
-import os
-
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
-os.environ["NUMEXPR_NUM_THREADS"] = "1"
-
 import argparse
 import time
-import multiprocessing as mp
 import threading, queue
 try:
-    from gammath_spot import gammath_stocks_analysis as gsa
     from gammath_spot import gammath_utils as gut
-except:
-    import gammath_stocks_analysis as gsa
+    #Limit numerical libraries to one thread per process (child processes inherit it)
+    gut.limit_threads_per_process()
+    from gammath_spot import gammath_stocks_analysis as gsa
+except ImportError:
     import gammath_utils as gut
-import pandas as pd
-import sys
+    gut.limit_threads_per_process()
+    import gammath_stocks_analysis as gsa
+
+#Max seconds analysis and scoring of a single ticker (or S&P500) may take before termination
+TIMEOUT = 60
+
+def do_ticker_analysis_and_scoring(sym, generate_charts):
+    #Runs in a child process
+    gsa.GSA().do_stock_analysis_and_compute_score(sym, False, generate_charts)
+
+def do_sp500_analysis(generate_charts):
+    #Runs in a child process (for matplotlib main thread issue)
+    gsa.GSA().do_sp500_analysis(generate_charts)
 
 def run_analyzer_and_scorer(sf_name, info_queue, generate_charts=False):
 
     #Read the watchlist
     try:
-        watch_list = pd.read_csv(sf_name)
-    except:
-        print('ERROR: Failed to read watchlist. See sample_watchlist.csv for example')
+        rows_count, symbols = gut.read_watchlist_symbols(sf_name)
+    except Exception as e:
+        print(f'ERROR: Failed to read watchlist ({e}). See sample_watchlist.csv for example')
 
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Scorer', 0)
@@ -54,84 +57,24 @@ def run_analyzer_and_scorer(sf_name, info_queue, generate_charts=False):
     print('\nStart Time: ', time.strftime('%x %X'), '\n')
 
     try:
-        #Set the start method for launching parallel processes
-        #Python 3.8 onwards 'spawn' is the default method for MacOS and is supported on Linux and Windows
-        #so using it for portability. Spawn method is much slower compared to 'fork' method. If there are no unsafe changes made to this project then on MacOS and Linux this can be changed to use 'fork'
-        gut.set_child_process_start_method()
+        print(f'\n{gut.get_usable_cpu_count()} usable CPUs\n')
 
-
-        #Get the number of usable CPUs
-        cores_to_use = gut.get_usable_cpu_count()
-
-        print(f'\n{cores_to_use} usable CPUs\n')
-
-        proc_handles = []
-
-        max_tickers = len(watch_list)
-
-        #Use one process per core so we can run core_to_use number of processes in parallel
-        start_index = 0
-        if (max_tickers > cores_to_use):
-            end_index = cores_to_use
-        else:
-            end_index = max_tickers
-
-        #Instances of GSA class
-        gsa_instances = []
-
-        #Create symbols list
-        symbols_list = []
-
-        while (max_tickers):
-            for i in range(start_index, end_index):
-                sym = watch_list['Symbol'][i].strip()
-                tsymbol = f'{sym}'
-                symbols_list.append(tsymbol)
-
-                gsa_instances.append(gsa.GSA())
-                proc_handles.append(mp.Process(target=gsa_instances[i].do_stock_analysis_and_compute_score, args=(f'{sym}',False,generate_charts,)))
-                proc_handles[i].start()
-
-                max_tickers -= 1
-
-            for i in range(start_index, end_index):
-                proc_handles[i].join()
-                #Delete the GSA instance
-                gsa_instance = gsa_instances[i]
-                gsa_instances[i] = 0
-                del gsa_instance
-
-                #Running out of resources so need to close handles and release resources
-                proc_handles[i].close()
-
-            #Update progress bar (if any)
-            gut.send_msg_to_gui_if_thread(info_queue, 'Scorer', end_index)
-
-            if (max_tickers):
-                start_index = end_index
-                if (max_tickers > cores_to_use):
-                    end_index += cores_to_use
-                else:
-                    end_index += max_tickers
-
+        #One process per ticker symbol
+        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_analysis_and_scoring, (generate_charts,), info_queue, 'Scorer', TIMEOUT)
 
         #Instantiate GUTILS class
         gutils = gut.GUTILS()
 
         #Aggregate scores and generate a gscores summary
-        gutils.aggregate_scores(symbols_list, sf_name.split('.')[0])
+        gutils.aggregate_scores(symbols, sf_name.split('.')[0])
 
         #Run S&P500 analysis in its own process (for matplotlib main thread issue)
-        gsa_instance = gsa.GSA()
-        sp500_analysis_handle = mp.Process(target=gsa_instance.do_sp500_analysis, args=(generate_charts,))
-        sp500_analysis_handle.start()
-        sp500_analysis_handle.join()
-        sp500_analysis_handle.close()
+        gut.run_jobs_in_parallel([('SP500', do_sp500_analysis, (generate_charts,))], timeout=TIMEOUT)
 
         #Update progress bar (if any)
-        gut.send_msg_to_gui_if_thread(info_queue, 'Scorer', (end_index+1))
-    except:
-        print('ERROR: Analysis and Scoring failed')
+        gut.send_msg_to_gui_if_thread(info_queue, 'Scorer', (rows_count+1))
+    except Exception as e:
+        print(f'ERROR: Analysis and Scoring failed: {e}')
 
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Scorer', 0)

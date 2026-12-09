@@ -18,47 +18,46 @@
 __author__ = 'Salyl Bhagwat'
 __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
-import os
-
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
-os.environ["NUMEXPR_NUM_THREADS"] = "1"
-
 import argparse
 import time
-import multiprocessing as mp
 import threading, queue
 try:
-    from gammath_spot import gammath_get_stocks_data as ggsd
     from gammath_spot import gammath_utils as gut
+    #Limit numerical libraries to one thread per process (child processes inherit it)
+    gut.limit_threads_per_process()
+    from gammath_spot import gammath_get_stocks_data as ggsd
     from gammath_spot import gammath_data_provider as gdp
-except:
-    import gammath_get_stocks_data as ggsd
+except ImportError:
     import gammath_utils as gut
+    gut.limit_threads_per_process()
+    import gammath_get_stocks_data as ggsd
     import gammath_data_provider as gdp
-import sys
-import pandas as pd
+
+#Max seconds scraping a single ticker may take before termination
+TIMEOUT = 120
+
+def do_ticker_scraping(sym, provider):
+    #Runs in a child process
+    ggsd.GSD().get_stocks_data(sym, provider)
 
 def run_scraper(sf_name, info_queue, provider=None):
     #provider: gammath_data_provider.DataProvider instance to get the data from (default: Yahoo Finance)
     #The output files are in the same format irrespective of the provider
     #Read the watchlist
     try:
-        watch_list = pd.read_csv(sf_name)
-    except:
-        print('ERROR: Failed to read watchlist. See sample_watchlist.csv for example')
+        rows_count, symbols = gut.read_watchlist_symbols(sf_name)
+    except Exception as e:
+        print(f'ERROR: Failed to read watchlist ({e}). See sample_watchlist.csv for example')
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Scraper', 0)
         return
 
-    if provider is None:
-        provider = gdp.get_default_provider()
-
     print('\nStart Time: ', time.strftime('%x %X'), '\n')
 
     try:
+        if provider is None:
+            provider = gdp.get_default_provider()
+
         #Instantiate GUTILS class
         gutils = gut.GUTILS()
 
@@ -71,68 +70,18 @@ def run_scraper(sf_name, info_queue, provider=None):
         #Fetch S&P500 closing data.
         gutils.get_sp500_closing_data(provider)
 
-        #Set the start method for launching parallel processes
-        #Python 3.8 onwards 'spawn' is the default method for MacOS and is supported on Linux and Windows
-        #so using it for portability. Spawn method is much slower compared to 'fork' method. If there are no unsafe changes made to this project then on MacOS and Linux this can be changed to use 'fork'
-        gut.set_child_process_start_method()
-
-        #Get the number of usable CPUs
-        cores_to_use = gut.get_usable_cpu_count()
-
-        print(f'\n{cores_to_use} usable CPUs\n')
-
-        proc_handles = []
-
-        max_tickers = len(watch_list)
-
-        #Instances of GSD class
-        gsd_instances = []
+        print(f'\n{gut.get_usable_cpu_count()} usable CPUs\n')
 
         #One process per ticker symbol
-        #Run cores_to_use number of processes in parallel
-        start_index = 0
-        if (max_tickers > cores_to_use):
-            end_index = cores_to_use
-        else:
-            end_index = max_tickers
-
-        while (max_tickers):
-            for i in range(start_index, end_index):
-                sym = watch_list['Symbol'][i].strip()
-                gsd_instances.append(ggsd.GSD())
-                proc_handles.append(mp.Process(target=gsd_instances[i].get_stocks_data, args=(f'{sym}', provider,)))
-                proc_handles[i].start()
-
-                max_tickers -= 1
-
-            for i in range(start_index, end_index):
-                proc_handles[i].join()
-
-                #Delete the GSD instance
-                gsd_instance = gsd_instances[i]
-                gsd_instances[i] = 0
-                del gsd_instance
-
-                #Running out of resources so need to close handles and release resources
-                proc_handles[i].close()
-
-            #Update progress bar (if any)
-            gut.send_msg_to_gui_if_thread(info_queue, 'Scraper', end_index)
-
-            if (max_tickers):
-                start_index = end_index
-                if (max_tickers > cores_to_use):
-                    end_index += cores_to_use
-                else:
-                    end_index += max_tickers
+        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_scraping, (provider,), info_queue, 'Scraper', TIMEOUT)
 
         #Aggregate and save PE data
         gutils.aggregate_pe_data()
 
         #Update progress bar (if any)
-        gut.send_msg_to_gui_if_thread(info_queue, 'Scraper', (end_index+1))
-    except:
-        print('ERROR: Data scraping failed')
+        gut.send_msg_to_gui_if_thread(info_queue, 'Scraper', (rows_count+1))
+    except Exception as e:
+        print(f'ERROR: Data scraping failed: {e}')
 
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Scraper', 0)

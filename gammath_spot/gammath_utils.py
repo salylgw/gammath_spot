@@ -21,6 +21,7 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 import sys
 import os
 import multiprocessing as mp
+from multiprocessing.connection import wait
 import time
 from pathlib import Path
 import warnings
@@ -97,6 +98,228 @@ def get_usable_cpu_count():
         cores_to_use = 1
 
     return cores_to_use
+
+#Numerical libraries (numpy/BLAS/numexpr etc.) may spawn multiple threads per process.
+#We already run one process per usable CPU so limit each process to one thread to avoid
+#oversubscribing CPUs and to have predictable multicore use.
+#These must be in the environment before a process imports numpy. Child processes are spawned
+#so they inherit the parent's environment at the time they are started.
+SINGLE_THREAD_ENV_VARS = ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS')
+
+def limit_threads_per_process():
+    for var in SINGLE_THREAD_ENV_VARS:
+        #Only write when needed. Modifying the environment isn't thread-safe and this
+        #may be called from tool threads (GUI) after the first call made at import time
+        if (os.environ.get(var) != '1'):
+            os.environ[var] = '1'
+
+def read_watchlist_symbols(sf_name):
+    """
+    Read the watchlist and return (rows_count, symbols).
+    rows_count: Number of rows in the watchlist (same count the GUI uses for its progress bar).
+    symbols: Unique and non-blank ticker symbols in watchlist order.
+    Raises an exception if the watchlist can't be read or has no valid ticker symbols.
+    """
+
+    #Read all values as text and don't convert anything to NaN.
+    #This preserves symbols such as 'NA'/'NAN' and numeric symbols (e.g. '0700') exactly as written
+    watch_list = pd.read_csv(sf_name, dtype=str, keep_default_na=False)
+
+    if ('Symbol' not in watch_list.columns):
+        raise ValueError("Missing 'Symbol' column")
+
+    rows_count = len(watch_list)
+
+    symbols = []
+    seen = set()
+    for sym in watch_list['Symbol']:
+        #Short rows can still produce NaN (non-str) values
+        if (not isinstance(sym, str)):
+            continue
+
+        sym = sym.strip()
+
+        #Drop blanks and duplicates (same ticker in 2 processes would write the same files concurrently)
+        if (sym and (sym not in seen)):
+            seen.add(sym)
+            symbols.append(sym)
+
+    if (not symbols):
+        raise ValueError('No valid ticker symbols')
+
+    skipped = rows_count - len(symbols)
+    if (skipped):
+        print(f'WARNING: Skipping {skipped} blank/duplicate watchlist entries')
+
+    return rows_count, symbols
+
+def _run_job_in_child(name, target, args):
+    #Entry point of each child process. Report errors as text and a non-zero exit code
+    #so nothing needs to be pickled back to the parent
+    try:
+        target(*args)
+    except Exception as e:
+        print(f'ERROR: Failed to process {name}: {type(e).__name__}: {e}', flush=True)
+        sys.exit(1)
+
+def stop_processes(procs, grace_period=10.0):
+    #Terminate all first so they shut down concurrently
+    for proc in procs:
+        try:
+            if proc.is_alive():
+                proc.terminate()
+        except ValueError:
+            #Already closed
+            pass
+
+    deadline = time.monotonic() + grace_period
+    for proc in procs:
+        try:
+            proc.join(timeout=max(0.0, (deadline - time.monotonic())))
+
+            #Force kill if it didn't exit within grace period
+            if proc.is_alive():
+                proc.kill()
+                proc.join()
+
+            #Release handles and resources
+            proc.close()
+        except ValueError:
+            #Already closed
+            pass
+
+def run_jobs_in_parallel(jobs, timeout=None, on_progress=None, max_parallel=None):
+    """
+    Run each job in its own child process with up to max_parallel (default: usable CPUs) processes at a time.
+    The next job starts as soon as any running process exits (instead of waiting for a whole batch).
+    Waiting on process sentinels (rather than using a Pool) means a crashed child can't hang the run.
+
+    jobs: List of (name, target, args). target must be picklable (module level function or a bound method of a picklable instance).
+    timeout: Max seconds a single job may run before it's terminated (None: no limit).
+    on_progress: Called with the number of finished jobs (success or failure) whenever that number changes.
+
+    Returns the list of names of jobs that failed (non-zero exit, crashed, timed out or failed to start).
+    """
+
+    #Child processes inherit environment so this needs to be in place before starting them
+    limit_threads_per_process()
+
+    #Set the start method for launching parallel processes
+    #Python 3.8 onwards 'spawn' is the default method for MacOS and is supported on Linux and Windows
+    #so using it for portability. Spawn method is much slower compared to 'fork' method. If there are no unsafe changes made to this project then on MacOS and Linux this can be changed to use 'fork'
+    set_child_process_start_method()
+
+    if (max_parallel is None):
+        max_parallel = get_usable_cpu_count()
+    max_parallel = max(1, int(max_parallel))
+
+    if ((timeout is not None) and (timeout <= 0)):
+        raise ValueError(f'Invalid timeout: {timeout}')
+
+    #Reverse so that pop() returns jobs in the given order
+    pending_jobs = list(reversed(jobs))
+    active_procs = {}
+    failed = []
+    finished_count = 0
+    reported_count = 0
+
+    try:
+        while (pending_jobs or active_procs):
+            while (pending_jobs and (len(active_procs) < max_parallel)):
+                name, target, args = pending_jobs.pop()
+                proc = mp.Process(target=_run_job_in_child, args=(name, target, tuple(args),))
+                try:
+                    proc.start()
+                except Exception as e:
+                    #e.g. Out of resources or non-picklable args. Count it as failed and keep going
+                    print(f'ERROR: Failed to start process for {name}: {type(e).__name__}: {e}', flush=True)
+                    failed.append(name)
+                    finished_count += 1
+                    continue
+
+                active_procs[proc.sentinel] = (proc, name, time.monotonic())
+
+            if (active_procs):
+                #Wakeup if any process exits or when the oldest one times out
+                if (timeout is None):
+                    wait_timeout = None
+                else:
+                    oldest_start = min(start for _, _, start in active_procs.values())
+                    wait_timeout = max(0.0, (timeout - (time.monotonic() - oldest_start)))
+
+                #Finished processes
+                for sentinel in wait(list(active_procs), timeout=wait_timeout):
+                    proc, name, _ = active_procs.pop(sentinel)
+                    proc.join()
+                    if (proc.exitcode != 0):
+                        print(f'ERROR: {name} process exited with code {proc.exitcode}', flush=True)
+                        failed.append(name)
+
+                    #Running out of resources so need to close handles and release resources
+                    proc.close()
+                    finished_count += 1
+
+                #Kill hung processes (if any) that exceeded timeout
+                if (timeout is not None):
+                    curr_time = time.monotonic()
+                    expired = [s for s, (_, _, start) in active_procs.items() if ((curr_time - start) >= timeout)]
+                    if (expired):
+                        procs_to_stop = []
+                        for sentinel in expired:
+                            proc, name, _ = active_procs.pop(sentinel)
+                            print(f'ERROR: {name} timed out after {timeout}s. Terminating', flush=True)
+                            procs_to_stop.append(proc)
+                            failed.append(name)
+                            finished_count += 1
+                        stop_processes(procs_to_stop)
+
+            #Report progress (only when it changes)
+            if ((on_progress is not None) and (finished_count != reported_count)):
+                reported_count = finished_count
+                on_progress(finished_count)
+
+    finally:
+        #Don't leave orphaned children behind if we bail out early (exception or KeyboardInterrupt)
+        if (active_procs):
+            print(f'WARNING: Stopping {len(active_procs)} running processes', flush=True)
+            stop_processes([proc for proc, _, _ in active_procs.values()])
+            active_procs.clear()
+
+    return failed
+
+def run_tickers_in_parallel(symbols, rows_count, target, extra_args=(), info_queue=None, tool='', timeout=None, final_row_ends_progress=False):
+    """
+    Run target(symbol, *extra_args) for each symbol, each in its own child process (see run_jobs_in_parallel).
+    Progress bar (if any) is updated with the number of processed watchlist rows. Skipped (blank/duplicate) rows
+    count as processed so the count matches the GUI's watchlist length.
+
+    The GUI stops tracking a tool's progress on receiving 0 or its progress bar maximum and nothing reads the queue
+    after that (any further message would block forever). So this never reports 0 and the caller must send the final
+    progress update. final_row_ends_progress: True if the GUI progress bar maximum is rows_count (e.g. Historian)
+    so the caller is the only one to report it. Otherwise this can report up to rows_count.
+
+    Returns the list of symbols that failed.
+    """
+
+    skipped_count = rows_count - len(symbols)
+    if (skipped_count < 0):
+        raise ValueError(f'rows_count ({rows_count}) is less than number of symbols ({len(symbols)})')
+
+    max_report = (rows_count - 1) if final_row_ends_progress else rows_count
+
+    def on_progress(finished_count):
+        rows_done = skipped_count + finished_count
+        if (0 < rows_done <= max_report):
+            send_msg_to_gui_if_thread(info_queue, tool, rows_done)
+
+    jobs = [(sym, target, ((sym,) + tuple(extra_args))) for sym in symbols]
+
+    failed = run_jobs_in_parallel(jobs, timeout=timeout, on_progress=(on_progress if (info_queue is not None) else None))
+
+    if (failed):
+        print(f'\nERROR: {len(failed)} of {len(symbols)} tickers failed: {", ".join(failed)}\n')
+
+    return failed
 
 def get_min_trading_days():
     return MIN_TRADING_DAYS_PER_YEAR, MIN_TRADING_DAYS_FOR_5_YEARS

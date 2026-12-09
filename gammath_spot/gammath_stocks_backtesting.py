@@ -18,33 +18,32 @@
 __author__ = 'Salyl Bhagwat'
 __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
-import os
-
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
-os.environ["NUMEXPR_NUM_THREADS"] = "1"
-
 import argparse
 import time
-import multiprocessing as mp
 import threading, queue
 try:
-    from gammath_spot import gammath_backtesting as gbt
     from gammath_spot import gammath_utils as gut
-except:
-    import gammath_backtesting as gbt
+    #Limit numerical libraries to one thread per process (child processes inherit it)
+    gut.limit_threads_per_process()
+    from gammath_spot import gammath_backtesting as gbt
+except ImportError:
     import gammath_utils as gut
-import pandas as pd
-import sys
+    gut.limit_threads_per_process()
+    import gammath_backtesting as gbt
+
+#Max seconds backtesting a single ticker may take before termination
+TIMEOUT = 60
+
+def do_ticker_backtest(sym):
+    #Runs in a child process
+    gbt.GBT().run_backtest(sym)
 
 def run_backtester(sf_name, info_queue):
     #Read the watchlist
     try:
-        watch_list = pd.read_csv(sf_name)
-    except:
-        print('ERROR: Failed to read watchlist. See sample_watchlist.csv for example')
+        rows_count, symbols = gut.read_watchlist_symbols(sf_name)
+    except Exception as e:
+        print(f'ERROR: Failed to read watchlist ({e}). See sample_watchlist.csv for example')
 
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Backtester', 0)
@@ -53,74 +52,21 @@ def run_backtester(sf_name, info_queue):
     print('\nStart Time: ', time.strftime('%x %X'), '\n')
 
     try:
-        #Set the start method for launching parallel processes
-        #Python 3.8 onwards 'spawn' is the default method for MacOS and is supported on Linux and Windows
-        #so using it for portability. Spawn method is much slower compared to 'fork' method. If there are no unsafe changes made to this project then on MacOS and Linux this can be changed to use 'fork'
-        gut.set_child_process_start_method()
+        print(f'\n{gut.get_usable_cpu_count()} usable CPUs\n')
 
-        #Get the number of usable CPUs
-        cores_to_use = gut.get_usable_cpu_count()
-
-        print(f'\n{cores_to_use} usable CPUs\n')
-
-        proc_handles = []
-
-        max_tickers = len(watch_list)
-
-        #Use one process per core so we can run core_to_use number of processes in parallel
-        start_index = 0
-        if (max_tickers > cores_to_use):
-            end_index = cores_to_use
-        else:
-            end_index = max_tickers
-
-        #Instances of GBT class
-        gbt_instances = []
-        symbols_list = []
-
-        while (max_tickers):
-            for i in range(start_index, end_index):
-                sym = watch_list['Symbol'][i].strip()
-                tsymbol = f'{sym}'
-                symbols_list.append(tsymbol)
-
-                gbt_instances.append(gbt.GBT())
-                proc_handles.append(mp.Process(target=gbt_instances[i].run_backtest, args=(f'{sym}',)))
-                proc_handles[i].start()
-
-                max_tickers -= 1
-
-            for i in range(start_index, end_index):
-                proc_handles[i].join()
-
-                #Delete the GBT instance
-                gbt_instance = gbt_instances[i]
-                gbt_instances[i] = 0
-                del gbt_instance
-
-                #Running out of resources so need to close handles and release resources
-                proc_handles[i].close()
-
-            #Update progress bar (if any)
-            gut.send_msg_to_gui_if_thread(info_queue, 'Backtester', end_index)
-
-            if (max_tickers):
-                start_index = end_index
-                if (max_tickers > cores_to_use):
-                    end_index += cores_to_use
-                else:
-                    end_index += max_tickers
+        #One process per ticker symbol
+        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_backtest, (), info_queue, 'Backtester', TIMEOUT)
 
         #Instantiate GUTILS class
         gutils = gut.GUTILS()
 
         #Summarize today's actions
-        gutils.summarize_todays_actions(symbols_list)
+        gutils.summarize_todays_actions(symbols)
 
         #Update progress bar (if any)
-        gut.send_msg_to_gui_if_thread(info_queue, 'Backtester', (end_index+1))
-    except:
-        print('ERROR: Backtesting failed')
+        gut.send_msg_to_gui_if_thread(info_queue, 'Backtester', (rows_count+1))
+    except Exception as e:
+        print(f'ERROR: Backtesting failed: {e}')
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Backtester', 0)
 

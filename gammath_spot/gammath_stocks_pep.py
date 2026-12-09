@@ -20,26 +20,36 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
 import argparse
 import time
-import multiprocessing as mp
 import threading, queue
 
 try:
-    from gammath_spot import gammath_lpep as glpep
     from gammath_spot import gammath_utils as gut
-except:
-    import gammath_lpep as glpep
+    #Limit numerical libraries to one thread per process (child processes inherit it)
+    gut.limit_threads_per_process()
+    from gammath_spot import gammath_lpep as glpep
+except ImportError:
     import gammath_utils as gut
-import pandas as pd
-import sys
-import os
+    gut.limit_threads_per_process()
+    import gammath_lpep as glpep
+
+#Max seconds price projection of a single ticker (or S&P500) may take before termination
+TIMEOUT = 60
+
+def do_ticker_projection(sym):
+    #Runs in a child process
+    glpep.GPEP().get_gbm_estimated_projection(sym)
+
+def do_sp500_projection():
+    #Runs in a child process (for matplotlib main thread issue)
+    glpep.GPEP().sp500_gbm_pep()
 
 def run_projector(sf_name, info_queue):
 
     #Read the watchlist
     try:
-        watch_list = pd.read_csv(sf_name)
-    except:
-        print('ERROR: Failed to read watchlist. See sample_watchlist.csv for example')
+        rows_count, symbols = gut.read_watchlist_symbols(sf_name)
+    except Exception as e:
+        print(f'ERROR: Failed to read watchlist ({e}). See sample_watchlist.csv for example')
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Projector', 0)
         return
@@ -47,83 +57,25 @@ def run_projector(sf_name, info_queue):
     print('\nStart Time: ', time.strftime('%x %X'), '\n')
 
     try:
-        #Set the start method for launching parallel processes
-        #Python 3.8 onwards 'spawn' is the default method for MacOS and is supported on Linux and Windows
-        #so using it for portability. Spawn method is much slower compared to 'fork' method. If there are no unsafe changes made to this project then on MacOS and Linux this can be changed to use 'fork'
-        gut.set_child_process_start_method()
+        print(f'\n{gut.get_usable_cpu_count()} usable CPUs\n')
 
-        #Get the number of usable CPUs
-        cores_to_use = gut.get_usable_cpu_count()
-
-        print(f'\n{cores_to_use} usable CPUs\n')
-
-        proc_handles = []
-
-        max_tickers = len(watch_list)
-
-        #Use one process per core so we can run core_to_use number of processes in parallel
-        start_index = 0
-        if (max_tickers > cores_to_use):
-            end_index = cores_to_use
-        else:
-            end_index = max_tickers
-
-        #Instances of GPEP class
-        gpep_instances = []
-        symbols_list = []
-
-        while (max_tickers):
-            for i in range(start_index, end_index):
-
-                sym = watch_list['Symbol'][i].strip()
-                tsymbol = f'{sym}'
-                symbols_list.append(tsymbol)
-                gpep_instances.append(glpep.GPEP())
-                proc_handles.append(mp.Process(target=gpep_instances[i].get_gbm_estimated_projection, args=(f'{sym}',)))
-                proc_handles[i].start()
-
-                max_tickers -= 1
-
-            for i in range(start_index, end_index):
-                proc_handles[i].join()
-
-                #Delete the GPEP instance
-                gpep_instance = gpep_instances[i]
-                gpep_instances[i] = 0
-                del gpep_instance
-
-                #Running out of resources so need to close handles and release resources
-                proc_handles[i].close()
-
-            #Update progress bar (if any)
-            gut.send_msg_to_gui_if_thread(info_queue, 'Projector', end_index)
-
-            if (max_tickers):
-                start_index = end_index
-                if (max_tickers > cores_to_use):
-                    end_index += cores_to_use
-                else:
-                    end_index += max_tickers
+        #One process per ticker symbol
+        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_projection, (), info_queue, 'Projector', TIMEOUT)
 
         #Instantiate GUTILS class
         gutils = gut.GUTILS()
 
         #Generate 5Y estimated projection for S&P500
-        gpep = glpep.GPEP()
-
         #Run S&P500 projection in its own process (for matplotlib main thread issue)
-        sp500_pep_handle = mp.Process(target=gpep.sp500_gbm_pep)
-        sp500_pep_handle.start()
-        sp500_pep_handle.join()
-        sp500_pep_handle.close()
+        gut.run_jobs_in_parallel([('SP500', do_sp500_projection, ())], timeout=TIMEOUT)
 
         #Aggregate a sorted list of moving 5Y estimated projected returns
-        gutils.aggregate_peps(symbols_list)
+        gutils.aggregate_peps(symbols)
 
         #Update progress bar (if any)
-        gut.send_msg_to_gui_if_thread(info_queue, 'Projector', (end_index+1))
-    except:
-        print('ERROR: Price estimation and projection failed')
+        gut.send_msg_to_gui_if_thread(info_queue, 'Projector', (rows_count+1))
+    except Exception as e:
+        print(f'ERROR: Price estimation and projection failed: {e}')
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Projector', 0)
 
