@@ -48,26 +48,46 @@ def do_ticker_history(sym, generate_charts):
     try:
         gsh.GSH().save_gscores_history(sym, generate_charts)
     except Exception as e:
-        print(f'Failed to process {sym}: {e}')
+        print(f'Failed to process {sym}: {e}', flush=True)
         sys.exit(1)
 
-def kill_hung_proc(proc):
-    proc.terminate()
-    proc.join(timeout=10)
-    if proc.is_alive():
-        proc.kill()
-        proc.join()
-    proc.close()
+def kill_hung_procs(procs):
+    #Terminate concurrently
+    for proc in procs:
+        if proc.is_alive():
+            proc.terminate()
+
+    deadline = time.monotonic() + 10.0
+    for proc in procs:
+        remaining = max(0.0, deadline - time.monotonic())
+        proc.join(timeout=remaining)
+
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+        try:
+            proc.close()
+        except ValueError:
+            pass
 
 def run_historian(sf_name, info_queue, generate_charts=False):
 
     #Read the watchlist
     try:
         watch_list = pd.read_csv(sf_name)
-    except Exception:
-        print('ERROR: Failed to read watchlist. See sample_watchlist.csv for example')
+        if 'Symbol' not in watch_list.columns:
+            raise KeyError("Missing 'Symbol' column")
+    except Exception as e:
+        print(f'ERROR: Failed to read watchlist ({e}). See sample_watchlist.csv for example')
 
         #Update progress bar (if any)
+        gut.send_msg_to_gui_if_thread(info_queue, 'Historian', 0)
+        return
+
+    #Drop blanks
+    pending_tickers = [str(sym).strip() for sym in watch_list['Symbol'].dropna() if str(sym).strip()]
+    if not pending_tickers:
+        print('ERROR: Watchlist contains no valid ticker symbols.')
         gut.send_msg_to_gui_if_thread(info_queue, 'Historian', 0)
         return
 
@@ -80,11 +100,10 @@ def run_historian(sf_name, info_queue, generate_charts=False):
         gut.set_child_process_start_method()
 
         #Get the number of usable CPUs
-        cores_to_use = gut.get_usable_cpu_count()
+        cores_to_use = max(1, gut.get_usable_cpu_count())
 
         print(f'\n{cores_to_use} usable CPUs\n')
 
-        pending_tickers = [sym.strip() for sym in watch_list['Symbol']]
         pending_tickers.reverse()
         completed_tickers = 0
 
@@ -120,19 +139,21 @@ def run_historian(sf_name, info_queue, generate_charts=False):
                 #Kill hung processes (if any) that exceed timeout
                 curr_time = time.monotonic()
                 expired = [s for s, (_, _, start) in active_procs.items() if curr_time - start >= TIMEOUT]
-                for sentinel in expired:
-                    proc, sym, _ = active_procs.pop(sentinel)
-                    print(f'ERROR: {sym} timed out after {TIMEOUT}s. Terminating')
-                    kill_hung_proc(proc)
-                    completed_tickers += 1
+                if expired:
+                    procs_to_kill = []
+                    for sentinel in expired:
+                        proc, sym, _ = active_procs.pop(sentinel)
+                        print(f'ERROR: {sym} timed out after {TIMEOUT}s. Terminating')
+                        procs_to_kill.append(proc)
+                        completed_tickers += 1
+                    kill_hung_procs(procs_to_kill)
 
                 #Update progress bar
                 gut.send_msg_to_gui_if_thread(info_queue, 'Historian', completed_tickers)
 
         finally:
             #Don't leave orphaned children behind if we bail out early
-            for proc, sym, _ in active_procs.values():
-                kill_hung_proc(proc)
+            kill_hung_procs([proc for proc, sym, _ in active_procs.values()])
 
     except Exception as e:
         print(f'ERROR: gScores history generation failed: {e}')
@@ -141,13 +162,6 @@ def run_historian(sf_name, info_queue, generate_charts=False):
         gut.send_msg_to_gui_if_thread(info_queue, 'Historian', 0)
 
     print('\nEnd Time: ', time.strftime('%x %X'), '\n')
-
-
-def positive_seconds(value):
-    seconds = float(value)
-    if (seconds <= 0):
-        raise argparse.ArgumentTypeError(f'timeout must be a positive number of seconds, got {value}')
-    return seconds
 
 
 def main():

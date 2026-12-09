@@ -72,11 +72,11 @@ def set_child_process_start_method():
         start_method = None
 
     #set_start_method should be called only once preferrably from main function
-    try:
-        if (start_method != 'spawn'):
+    if (start_method != 'spawn'):
+        try:
             mp.set_start_method('spawn')
-    except:
-        print(f'Failed to set child process start method to spawn. Current method is {start_method}')
+        except RuntimeError:
+            print(f'WARNING: Could not switch start method to spawn; Start method is {start_method}')
 
 def get_usable_cpu_count():
 
