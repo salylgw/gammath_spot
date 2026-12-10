@@ -125,6 +125,13 @@ class DataProvider:
         """
         raise NotImplementedError
 
+    def supports_options(self):
+        """
+        True if the provider has options data. If False, the scraper skips options data (no options files are saved
+        and the open interest part of the options gScore is neutral).
+        """
+        return True
+
     def get_option_expiries(self, tsymbol):
         """
         Returns list of option expiry dates as 'YYYY-MM-DD' strings, nearest first. Empty if no options.
