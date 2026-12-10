@@ -37,7 +37,7 @@ SPOT also provides tools for price projection, gScore history generation, backte
 | **gScores Historian** | Generates gScore and micro-gScore history for correlation analysis and backtesting. |
 | **Backtester** | Tests a trading strategy against historical data and reports how it performed. It also generates a "Today's Actions" summary for the default strategy, so the entire analysis and decision-making process can be automated. |
 | **GUI** | An all-in-one graphical interface to the entire toolset. |
-| **Trading Simulator** | A reinforcement learning (RL) trading agent that trains on gScore history and recommends actions *(work in progress)*. |
+| **Trading Simulator** | A reinforcement learning (RL) trading agent that trains on gScore history and recommends actions *(optional and work in progress)*. |
 
 All tools take a watchlist as input. A sample is provided in [sample_watchlist.csv](https://github.com/salylgw/gammath_spot/blob/main/gammath_spot/sample_watchlist.csv), which you can modify to create your own watchlist.
 
@@ -45,13 +45,14 @@ All tools take a watchlist as input. A sample is provided in [sample_watchlist.c
 
 ## Requirements
 
-- **Python 3.12**
+- **Python 3.11 or newer** (3.12 recommended)
 - The following packages (installed automatically with `pip install gammath-spot`):
   - numpy
   - pandas
   - yfinance
   - scikit-learn
   - matplotlib
+- Optional, only for the trading simulator (installed with `pip install "gammath-spot[simulator]"`):
   - tensorflow
   - tensorboard
   - keras-tuner
@@ -63,10 +64,16 @@ All tools take a watchlist as input. A sample is provided in [sample_watchlist.c
 
 ### Install from PyPI
 
-After installing Python 3.12, run:
+After installing Python 3.11 or newer (3.12 recommended), run:
 
 ```bash
 pip install gammath-spot --prefer-binary
+```
+
+To also use the trading simulator, install the optional `simulator` extra (adds tensorflow, tensorboard, keras-tuner and gymnasium):
+
+```bash
+pip install "gammath-spot[simulator]" --prefer-binary
 ```
 
 ### Get the source code (without installing)
@@ -218,9 +225,10 @@ For each stock, the backtester applies a strategy to the scraped data and the st
 - **`tickers/<ticker-symbol>/<ticker-symbol>_gtrades_stats_<term>_<risk>_risk_appetite.csv`**: Backtesting statistics, where `<term>` is `short_term` or `long_term` and `<risk>` is `medium` or `high`. Use these statistics to judge whether a strategy has worked historically before deciding to use it.
 - **`tickers/Todays_Actions.csv`**: A sorted "Today's Actions" summary based on the default backtested strategy.
 
-#### 7. Run the trading simulator *(work in progress)*
+#### 7. Run the trading simulator *(Optional and Work in progress)*
 
-> **Note:** The SPOT RL trading simulator is experimental and has had limited testing.
+> **Note:** The SPOT RL trading simulator is optional and experimental with limited testing.
+> It needs the optional dependencies: `pip install "gammath-spot[simulator]"`.
 
 | Installed | From source |
 |-----------|-------------|

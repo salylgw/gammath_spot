@@ -29,13 +29,18 @@ from sklearn.preprocessing import MinMaxScaler
 #Tensorflow shows default messages depending on GPU that may not exist on the system
 #Need to disable those logs
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
-#Specifying input_shape in first layer is resulting in warning so using Input object to specify input shape explicitly
-from tensorflow.keras import Input
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import LSTM, Dense
-from tensorflow.keras.callbacks import EarlyStopping
-from tensorflow.keras import optimizers
-import keras_tuner as tuner
+#tensorflow and keras_tuner are optional dependencies
+try:
+    #Specifying input_shape in first layer is resulting in warning so using Input object to specify input shape explicitly
+    from tensorflow.keras import Input
+    from tensorflow.keras.models import Sequential
+    from tensorflow.keras.layers import LSTM, Dense
+    from tensorflow.keras.callbacks import EarlyStopping
+    from tensorflow.keras import optimizers
+    import keras_tuner as tuner
+except ImportError as e:
+    raise ImportError(f'The RNN predictor is optional and has missing dependencies ({e.name}). '
+                      'Install them with: pip install "gammath-spot[simulator]"') from e
 
 try:
     from gammath_spot import gammath_utils as gut

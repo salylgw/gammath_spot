@@ -7,13 +7,17 @@ name = "gammath_spot"
 dynamic = ["version"]
 description = "Stock Price-Opining Toolset"
 readme = { file = "README.md", content-type = "text/markdown" }
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = "GPL-3.0-only"
 license-files = ["LICENSE.txt"]
 authors = [{ name = "Salyl Bhagwat", email = "salylgw@gmail.com" }]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Office/Business :: Financial :: Investment",
 ]
 dependencies = [
@@ -22,6 +26,11 @@ dependencies = [
     "yfinance",
     "matplotlib",
     "scikit-learn",
+]
+
+[project.optional-dependencies]
+#Only needed for gammath_trading_simulator (RL agent) and the experimental RNN predictor
+simulator = [
     "tensorflow",
     "tensorboard",
     "keras-tuner",

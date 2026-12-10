@@ -27,18 +27,23 @@ import pandas as pd
 import numpy as np
 from collections import deque
 from random import sample
-import gymnasium as gym
-from gymnasium import spaces
-from gymnasium.envs.registration import register, registry
-#Tensorflow shows default messages depending on GPU that may not exist on the system
-#Need to disable those logs
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
-import tensorflow as tf
-#Specifying input_shape in first layer is resulting in warning so using Input object to specify input shape explicitly
-from tensorflow.keras import Input
-from tensorflow.keras.models import Sequential, load_model
-from tensorflow.keras.layers import Dense
-from tensorflow.keras.optimizers import Adam
+#gymnasium and tensorflow are optional dependencies (only needed for the trading simulator)
+try:
+    import gymnasium as gym
+    from gymnasium import spaces
+    from gymnasium.envs.registration import register, registry
+    #Tensorflow shows default messages depending on GPU that may not exist on the system
+    #Need to disable those logs
+    os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+    import tensorflow as tf
+    #Specifying input_shape in first layer is resulting in warning so using Input object to specify input shape explicitly
+    from tensorflow.keras import Input
+    from tensorflow.keras.models import Sequential, load_model
+    from tensorflow.keras.layers import Dense
+    from tensorflow.keras.optimizers import Adam
+except ImportError as e:
+    raise ImportError(f'The trading simulator is optional and has missing dependencies ({e.name}). '
+                      'Install them with: pip install "gammath-spot[simulator]"') from e
 try:
     from gammath_spot import gammath_utils as gut
 except:

@@ -13,6 +13,6 @@ RUN git clone https://github.com/salylgw/gammath_spot.git
 
 WORKDIR /gammath_spot/gammath_spot
 
-RUN pip install --prefer-binary --no-cache-dir gammath-spot
+RUN pip install --prefer-binary --no-cache-dir "gammath-spot[simulator]"
 
 VOLUME /gammath_spot/gammath_spot

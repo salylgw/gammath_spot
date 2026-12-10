@@ -3,8 +3,8 @@ pandas
 matplotlib
 scikit-learn
 yfinance
-tensorflow
-tensorboard
-keras-tuner
-gymnasium
-
+#Optional: only needed for gammath_trading_simulator (Use pip install "gammath-spot[simulator]" if you need it)
+#tensorflow
+#tensorboard
+#keras-tuner
+#gymnasium
