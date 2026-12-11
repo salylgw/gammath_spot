@@ -25,8 +25,7 @@ import sys
 import time
 import pandas as pd
 import numpy as np
-from collections import deque
-from random import sample
+
 #gymnasium and tensorflow are optional dependencies (only needed for the trading simulator)
 try:
     import gymnasium as gym
@@ -81,6 +80,42 @@ MIN_RELIABLE_SWINGS = 3
 class SPOTDataError(Exception):
     #Raised when a ticker's gScores data can't be used, so a watchlist run can skip it and continue
     pass
+
+class ReplayBuffer:
+    #Contiguous pre-allocated NumPy ring buffer for O(1) batch sampling
+    def __init__(self, capacity, obs_dim, num_actions):
+        self.capacity = int(capacity)
+        #Generator.choice without replacement is O(batch_size); legacy np.random.choice permutes the whole buffer
+        self.rng = np.random.default_rng()
+        self.ptr = 0
+        self.size = 0
+        self.states = np.empty((self.capacity, obs_dim), dtype=np.float32)
+        self.actions = np.empty(self.capacity, dtype=np.int32)
+        self.rewards = np.empty(self.capacity, dtype=np.float32)
+        self.next_states = np.empty((self.capacity, obs_dim), dtype=np.float32)
+        self.not_dones = np.empty(self.capacity, dtype=np.float32)
+        self.next_valid = np.empty((self.capacity, num_actions), dtype=bool)
+
+    def __len__(self):
+        return self.size
+
+    def add(self, curr_state, action, reward, next_state, not_done, next_valid_actions):
+        i = self.ptr
+        self.states[i] = curr_state
+        self.actions[i] = action
+        self.rewards[i] = reward
+        self.next_states[i] = next_state
+        self.not_dones[i] = not_done
+        self.next_valid[i] = next_valid_actions
+        self.ptr = ((i + 1) % self.capacity)
+        if (self.size < self.capacity):
+            self.size += 1
+
+    def sample(self, batch_size):
+        idx = self.rng.choice(self.size, size=batch_size, replace=False)
+        return (self.states[idx], self.actions[idx], self.rewards[idx],
+                self.next_states[idx], self.not_dones[idx], self.next_valid[idx])
+
 
 def build_rules(df, weighted_gscores, risk_appetite):
     prices = np.asarray(df.Close, dtype=float)
@@ -155,8 +190,8 @@ class SPOT_environment(gym.Env):
         if (options is not None) and ('start_index' in options):
             #Deterministic episode (testing/daily use) over [start_index, end_index)
             start_index = int(options['start_index'])
-            end_index = int(options.get('end_index', len(self.SPOT_vals)))
-            if ((start_index < self.min_start_index) or (end_index > len(self.SPOT_vals)) or ((end_index - start_index) < 2)):
+            end_index = int(options.get('end_index', self.num_rows))
+            if ((start_index < self.min_start_index) or (end_index > self.num_rows) or ((end_index - start_index) < 2)):
                 raise ValueError(f'Invalid episode range [{start_index}, {end_index}) for {self.ticker}')
             self.random_start_index = start_index
             self.steps = (end_index - start_index)
@@ -169,14 +204,14 @@ class SPOT_environment(gym.Env):
         self.trading_transactions = []
 
         obs, _ = self.take_obs_step()
-        info = {'valid_actions': self.get_valid_actions()}
+        self._last_valid_actions = self.get_valid_actions()
+        info = {'valid_actions': self._last_valid_actions}
         return obs, info
 
     def take_obs_step(self):
-        #New observation
-        new_obs = self.SPOT_vals.iloc[self.random_start_index + self.curr_step].values
-        have_bought = 1.0 if (self.start_buy_index >= 0) else 0.0
-        obs = np.append(new_obs, have_bought).astype(np.float32)
+        #New observation from pre-allocated float32 matrix (avoids DataFrame.iloc and np.append per step)
+        obs = self.obs_matrix[self.random_start_index + self.curr_step].copy()
+        obs[-1] = 1.0 if (self.start_buy_index >= 0) else 0.0
         self.curr_step += 1
         done = (self.curr_step > (self.steps - 1))
         return obs, done
@@ -186,21 +221,8 @@ class SPOT_environment(gym.Env):
         self.first_buy_step = -1
         self.buy_block_num = 1
         self.remaining_cash = self.max_cash
-
-    def get_position(self):
-        current_trades = self.trading_transactions[self.start_buy_index:]
-        cost = sum(float(t['Price'])*float(t['Quantity']) for t in current_trades)
-        quantity = sum(float(t['Quantity']) for t in current_trades)
-        return cost, quantity
-
-    def position_allows_sell(self, idx, cost, quantity):
-        price = self.prices[idx]
-        total_cash = (quantity*price)
-
-        if (cost >= total_cash):
-            return False
-        else:
-            return True
+        self.pos_cost = 0.0
+        self.pos_qty = 0.0
 
     def get_buy_quantity(self, idx):
         #Fibonacci based buy quantity (same as what step() would buy at idx)
@@ -213,15 +235,16 @@ class SPOT_environment(gym.Env):
 
     def get_valid_actions(self):
         idx = (self.random_start_index + self.curr_step - 1)
-        buy_valid = bool(self.buy_signal[idx] and (self.remaining_cash >= self.prices[idx]))
+        price = self.prices[idx]
+        buy_valid = bool(self.buy_signal[idx] and (self.remaining_cash >= price))
         sell_valid = False
 
         if (self.start_buy_index >= 0):
-            cost, quantity = self.get_position()
-            if (self.prices[idx] > (cost/quantity)):
+            cost, quantity = self.pos_cost, self.pos_qty
+            if (price > (cost/quantity)):
                 buy_valid = False
 
-            sell_valid = bool(self.sell_signal[idx] and (self.position_allows_sell(idx, cost, quantity)))
+            sell_valid = bool(self.sell_signal[idx] and (cost < (quantity*price)))
 
         #Buy valid, Hold valid, Sell valid
         return np.array([buy_valid, True, sell_valid], dtype=bool)
@@ -231,35 +254,39 @@ class SPOT_environment(gym.Env):
         reward = 0
         trade_step = (self.random_start_index + self.curr_step - 1)
 
-        #Rule based action
-        if (not self.get_valid_actions()[action]):
-            action = self.action_types.index('Hold')
+        #Rule based action (reuse cached valid_actions from reset/previous step)
+        if (not self._last_valid_actions[action]):
+            action = 1 #Hold
 
         if (not self.buy_cycle[trade_step]):
             self.buy_block_num = 1
 
-        #Save the action (exclude saving hold actions)
-        if (self.action_types[action] == 'Sell'):
+        #Save the action (exclude saving hold actions): 2 == 'Sell', 0 == 'Buy', 1 == 'Hold'
+        if (action == 2):
             if (self.start_buy_index >= 0):
                 #Gain was already rewarded day by day (mark-to-market) so selling itself has no extra reward
+                price = self.prices[trade_step]
                 quantity, avg_price, return_pct = self.get_position_return(trade_step)
-                self.trading_transactions.append({'Date': self.Dates[trade_step], 'Action': self.action_types[action], 'Price': round(self.prices[trade_step], 3), 'Quantity': quantity, 'Avg_Price': round(avg_price, 3), 'Return_Pct': round(return_pct, 3), 'Profit': round(quantity*(self.prices[trade_step] - avg_price), 3), 'Days_Held': (trade_step - self.first_buy_step)})
+                self.trading_transactions.append({'Date': self.Dates[trade_step], 'Action': 'Sell', 'Price': round(price, 3), 'Quantity': quantity, 'Avg_Price': round(avg_price, 3), 'Return_Pct': round(return_pct, 3), 'Profit': round(quantity*(price - avg_price), 3), 'Days_Held': (trade_step - self.first_buy_step)})
                 self.reset_position()
-        else:
-            if (self.action_types[action] == 'Buy'):
-                #Buy side bookkeeping
-                buy_q = self.get_buy_quantity(trade_step)
-                if (self.start_buy_index < 0):
-                    self.start_buy_index = len(self.trading_transactions)
-                    self.first_buy_step = trade_step
-                    #First buy is fib(1), so next buy uses fib(2)
-                    self.buy_block_num = 2
-                else:
-                    self.buy_block_num += 1
+        elif (action == 0):
+            #Buy side bookkeeping
+            price = self.prices[trade_step]
+            buy_q = self.get_buy_quantity(trade_step)
+            if (self.start_buy_index < 0):
+                self.start_buy_index = len(self.trading_transactions)
+                self.first_buy_step = trade_step
+                #First buy is fib(1), so next buy uses fib(2)
+                self.buy_block_num = 2
+            else:
+                self.buy_block_num += 1
 
-                self.remaining_cash -= (buy_q*self.prices[trade_step])
+            self.remaining_cash -= (buy_q*price)
+            rounded_price = round(price, 3)
+            self.pos_cost += (rounded_price*float(buy_q))
+            self.pos_qty += float(buy_q)
 
-                self.trading_transactions.append({'Action': self.action_types[action], 'Date': self.Dates[trade_step], 'Price': round(self.prices[trade_step], 3), 'Quantity': buy_q})
+            self.trading_transactions.append({'Action': 'Buy', 'Date': self.Dates[trade_step], 'Price': rounded_price, 'Quantity': buy_q})
 
         #Get new observation
         obs, done = self.take_obs_step()
@@ -273,10 +300,12 @@ class SPOT_environment(gym.Env):
             episode_trade_transactions = list(self.trading_transactions)
             if (self.start_buy_index >= 0):
                 #No corresponding sale for buy(s) by the end of the episode: mark it incomplete with unrealized return
+                next_price = self.prices[next_step]
                 quantity, avg_price, return_pct = self.get_position_return(next_step)
-                episode_trade_transactions.append({'Date': self.Dates[next_step], 'Action': 'Incomplete', 'Price': round(self.prices[next_step], 3), 'Quantity': quantity, 'Avg_Price': round(avg_price, 3), 'Return_Pct': round(return_pct, 3), 'Profit': round(quantity*(self.prices[next_step] - avg_price), 3), 'Days_Held': (next_step - self.first_buy_step), 'Notes': INCOMPLETE_NOTE})
+                episode_trade_transactions.append({'Date': self.Dates[next_step], 'Action': 'Incomplete', 'Price': round(next_price, 3), 'Quantity': quantity, 'Avg_Price': round(avg_price, 3), 'Return_Pct': round(return_pct, 3), 'Profit': round(quantity*(next_price - avg_price), 3), 'Days_Held': (next_step - self.first_buy_step), 'Notes': INCOMPLETE_NOTE})
 
-        info = {'valid_actions': self.get_valid_actions(), 'episode_trade_transactions': episode_trade_transactions}
+        self._last_valid_actions = self.get_valid_actions()
+        info = {'valid_actions': self._last_valid_actions, 'episode_trade_transactions': episode_trade_transactions}
         #Episode end is a time limit (data window), not a terminal state, so report it as truncated
         #so that learning keeps bootstrapping value beyond the last step
         return obs, reward, False, done, info
@@ -304,6 +333,11 @@ class SPOT_environment(gym.Env):
 
         #Filter out parts not needed for RL
         self.SPOT_vals = df.drop(['Date', 'Close', 'TPC5Y'], axis=1)
+        self.feature_cols = list(self.SPOT_vals.columns)
+        vals_np = self.SPOT_vals.to_numpy(dtype=np.float32, copy=True)
+        self.num_rows = len(vals_np)
+        #Pre-append trailing column for have_bought flag
+        self.obs_matrix = np.hstack([vals_np, np.zeros((self.num_rows, 1), dtype=np.float32)])
 
         #Precompute rules
         self.buy_signal, self.sell_signal, self.buy_cycle, self.sell_cycle = build_rules(df, weighted_gscore.Weighted_gScores, self.risk_appetite)
@@ -313,17 +347,18 @@ class SPOT_environment(gym.Env):
         #Get the dates for testing
         self.Dates = np.asarray(df.Date)
         #Need min/max for gymnasium
-        self.SPOT_vals_mins = np.append(np.array(self.SPOT_vals.min()), 0.0).astype(np.float32)
-        self.SPOT_vals_maxs = np.append(np.array(self.SPOT_vals.max()), 1.0).astype(np.float32)
+        self.SPOT_vals_mins = np.append(vals_np.min(axis=0), np.float32(0.0)).astype(np.float32)
+        self.SPOT_vals_maxs = np.append(vals_np.max(axis=0), np.float32(1.0)).astype(np.float32)
 
         #Basic action types
         self.action_types = ('Buy', 'Hold', 'Sell')
 
         #Trade transactions
         self.trading_transactions = []
+        self._last_valid_actions = np.array([False, True, False], dtype=bool)
 
     def init_train_test_split(self, train_end_date, test_days):
-        n = len(self.SPOT_vals)
+        n = self.num_rows
         if (train_end_date is None):
             #New split: hold out most recent test_days for testing
             self.train_end_index = (n - test_days)
@@ -342,7 +377,7 @@ class SPOT_environment(gym.Env):
         return ((self.train_end_index - self.min_start_index) >= self.max_trading_days)
 
     def get_feature_names(self):
-        return list(self.SPOT_vals.columns) + ['have_bought']
+        return self.feature_cols + ['have_bought']
 
     def get_action_types(self):
         #Need to know the type of actions for logging agent transactions
@@ -353,7 +388,7 @@ class SPOT_environment(gym.Env):
         if (self.start_buy_index < 0):
             return 0, 0.0, 0.0
 
-        cost, quantity = self.get_position()
+        cost, quantity = self.pos_cost, self.pos_qty
         if ((cost <= 0) or (quantity <= 0)):
             return 0, 0.0, 0.0
 
@@ -365,7 +400,7 @@ class SPOT_environment(gym.Env):
             #In cash
             return 0.0
 
-        cost, quantity = self.get_position()
+        cost, quantity = self.pos_cost, self.pos_qty
         if (cost <= 0):
             return 0.0
 
@@ -378,7 +413,7 @@ class SPOT_environment(gym.Env):
 #SPOT RL trading agent that interacts with SPOT trading
 class SPOT_agent():
     def __init__(self, max_episodes, obs_dim, actions, q_network=None):
-        self.gamma = GAMMA
+        self.gamma = tf.constant(GAMMA, dtype=tf.float32)
         #Start with exploration
         self.epsilon = 1.0
         #Linear decay for balancing exploitation
@@ -386,36 +421,59 @@ class SPOT_agent():
         self.max_actions = len(actions)
         self.action_types = actions
         self.bought = False
-        self.saved_experience = deque(maxlen=5000000)
         self.batch_size = 1024
         self.obs_dim = obs_dim
-        #Use already trained network (inference) if provided
-        self.q_learner_network = q_network if (q_network is not None) else self.build_model()
-        self.q_target_network = self.build_model()
-        self.q_target_network.trainable = False
-        self.update_qtn_weights_from_qln_weights()
         self.steps = 0
         self.target_networks_update_interval_steps = 128
         self.train_interval_steps = 4
+
+        if (q_network is not None):
+            #Already trained network (inference only): no replay buffer, target network or optimizer needed
+            self.q_learner_network = q_network
+            self.saved_experience = None
+            self.q_target_network = None
+            self._sync_numpy_rollout_weights()
+            return
+
+        max_possible_steps = min(5000000, max((self.batch_size + 1), (max_episodes*MAX_TRADING_DAYS + 1)))
+        self.saved_experience = ReplayBuffer(capacity=max_possible_steps, obs_dim=obs_dim[0], num_actions=self.max_actions)
+        self.q_learner_network = self.build_model()
+        self.q_target_network = self.build_model()
+        self.q_target_network.trainable = False
+        self.update_qtn_weights_from_qln_weights()
+        #NumPy copy of learner weights for fast single-state inference (synced lazily after training steps)
+        self._sync_numpy_rollout_weights()
         self.optimizer = Adam(learning_rate=0.001)
         self.loss_fn = tf.keras.losses.Huber()
+        self._compiled_train_step = tf.function(
+            self._train_step,
+            input_signature=[
+                tf.TensorSpec(shape=(self.batch_size, obs_dim[0]), dtype=tf.float32),
+                tf.TensorSpec(shape=(self.batch_size,), dtype=tf.int32),
+                tf.TensorSpec(shape=(self.batch_size,), dtype=tf.float32),
+                tf.TensorSpec(shape=(self.batch_size, obs_dim[0]), dtype=tf.float32),
+                tf.TensorSpec(shape=(self.batch_size,), dtype=tf.float32),
+                tf.TensorSpec(shape=(self.batch_size, self.max_actions), dtype=tf.bool),
+            ],
+        )
 
     def build_model(self):
         self.model = Sequential([Input(shape=self.obs_dim), Dense(units=32, activation='tanh', name='Dense_input'), Dense(units=32, activation='tanh', name='Dense_intermediate'), Dense(units=self.max_actions, name='Output')])
-
-        #Compile the model with popular optimizer and MSE for regression
-        self.model.compile(optimizer=Adam(learning_rate=0.001), loss='mean_squared_error')
         return self.model
+
+    def _sync_numpy_rollout_weights(self):
+        w = self.q_learner_network.get_weights()
+        self._W1, self._b1, self._W2, self._b2, self._W3, self._b3 = w
+        self._np_weights_stale = False
 
     def update_qtn_weights_from_qln_weights(self):
         self.q_target_network.set_weights(self.q_learner_network.get_weights())
 
-    def save_state_transitions(self, curr_state, action, reward, next_state, done, next_valid_actions):
-        #next_valid_actions is rule based mask for next state
-        self.saved_experience.append((curr_state, action, reward, next_state, done, next_valid_actions))
+    def save_state_transitions(self, curr_state, action, reward, next_state, not_done, next_valid_actions):
+        #not_done is 0.0 only for a true terminal state; next_valid_actions is rule based mask for next state
+        self.saved_experience.add(curr_state, action, reward, next_state, not_done, next_valid_actions)
         return
 
-    @tf.function
     def _train_step(self, curr_state, action, reward, next_state, not_done, next_valid_actions):
         #Use double deep q-learning (DDQN) algorithm
         #We want to decouple the estimation of action values from selection of actions
@@ -433,7 +491,7 @@ class SPOT_agent():
         #Estimate next q values in target network
         tn_next_q_values = self.q_target_network(next_state, training=False)
 
-        indices = tf.range(tf.shape(curr_state)[0], dtype=tf.int32)
+        indices = tf.range(self.batch_size, dtype=tf.int32)
 
         #Select target network's predicted q values for learner network's best valid actions
         temporal_diff_target_vals = tf.gather_nd(tn_next_q_values, tf.stack([indices, ln_max_q_actions], axis=1))
@@ -453,17 +511,10 @@ class SPOT_agent():
     def replay_experience(self):
         saved_experience_len = len(self.saved_experience)
         if ((saved_experience_len > self.batch_size) and (not (self.steps % self.train_interval_steps))):
-            #Get iterator for corresponding iterables
-            curr_batch = map(np.array, zip(*sample(self.saved_experience, self.batch_size)))
-            curr_state, action, reward, next_state, not_done, next_valid_actions = curr_batch
-            self._train_step(
-                tf.convert_to_tensor(curr_state, dtype=tf.float32),
-                tf.convert_to_tensor(action, dtype=tf.int32),
-                tf.convert_to_tensor(reward, dtype=tf.float32),
-                tf.convert_to_tensor(next_state, dtype=tf.float32),
-                tf.convert_to_tensor(not_done, dtype=tf.float32),
-                tf.convert_to_tensor(next_valid_actions, dtype=tf.bool),
-            )
+            curr_state, action, reward, next_state, not_done, next_valid_actions = self.saved_experience.sample(self.batch_size)
+            self._compiled_train_step(curr_state, action, reward, next_state, not_done, next_valid_actions)
+            #Defer the NumPy weight copy until default_policy actually needs it
+            self._np_weights_stale = True
 
         #Update target network weights at regular intervals
         if (not (self.steps % self.target_networks_update_interval_steps)):
@@ -474,15 +525,32 @@ class SPOT_agent():
         self.epsilon -= self.epsilon_decay
 
     def default_policy(self, state, valid_actions):
-        q = np.array(self.q_learner_network(state, training=False))
+        #Fast-path: if neither Buy nor Sell is valid, Hold (index 1) is the only legal move
+        if not (valid_actions[0] or valid_actions[2]):
+            return 1
+
+        if self._np_weights_stale:
+            self._sync_numpy_rollout_weights()
+
+        #Exact float32 NumPy forward pass matching Dense(32, tanh) -> Dense(32, tanh) -> Dense(3)
+        x = state.reshape(-1) if (state.ndim > 1) else state
+        h1 = np.tanh((x @ self._W1) + self._b1)
+        h2 = np.tanh((h1 @ self._W2) + self._b2)
+        q = ((h2 @ self._W3) + self._b3)
         #enforce rule based actions
-        q[:, ~valid_actions] = -np.inf
+        q[~valid_actions] = -np.inf
 
         #Get max q value index
-        action = int(np.argmax(q, axis=1).squeeze())
-        return action
+        return int(np.argmax(q))
 
     def epsilon_greedy_policy(self, state, valid_actions):
+        #Update steps completed
+        self.steps += 1
+
+        #Fast-path: skip RNG and forward pass when Hold is the sole valid action
+        if not (valid_actions[0] or valid_actions[2]):
+            return 1
+
         #This can be updated to use backtesting profiles
         if (self.epsilon > np.random.rand()):
             #Pick a random action from valid actions only (rule based);
@@ -490,9 +558,6 @@ class SPOT_agent():
         else:
             #this will still be arbitrary initially
             action = self.default_policy(state, valid_actions)
-
-        #Update steps completed
-        self.steps += 1
 
         return action
 
@@ -507,32 +572,32 @@ def make_env(tsymbol, risk_appetite, train_end_date=None, test_days=TEST_TRADING
     return gym.make('SPOT_trading', tsymbol=tsymbol, risk_appetite=risk_appetite, train_end_date=train_end_date, test_days=test_days)
 
 def load_saved_agent(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPISODES, test_days=TEST_TRADING_DAYS):
-    #Returns (agent, metadata) if a compatible saved model exists, else (None, None)
+    #Returns (agent, metadata, env) if a compatible saved model exists, else (None, None, None)
     model_file, meta_file = get_model_paths(path, tsymbol, risk_appetite)
     if ((not model_file.exists()) or (not meta_file.exists())):
-        return None, None
+        return None, None, None
 
     try:
         with open(meta_file) as f:
             meta = json.load(f)
     except (OSError, ValueError):
         print(f'{tsymbol}: Unreadable RL model metadata for {risk_appetite} profile; retraining')
-        return None, None
+        return None, None, None
 
     if (meta.get('model_version') != RL_MODEL_VERSION):
         print(f'{tsymbol}: Saved RL model for {risk_appetite} profile is from an older version; retraining')
-        return None, None
+        return None, None, None
 
     #Retrain if training settings changed since the saved model was trained
     if ((meta.get('max_episodes') != max_episodes) or (meta.get('test_days') != test_days)):
         print(f"{tsymbol}: Training settings changed for {risk_appetite} profile (episodes {meta.get('max_episodes')} -> {max_episodes}, test_days {meta.get('test_days')} -> {test_days}); retraining")
-        return None, None
+        return None, None, None
 
     #Make sure saved model is still compatible with current data (feature columns)
     spot_trading_env = make_env(tsymbol, risk_appetite, train_end_date=meta['train_end_date'])
     if (spot_trading_env.unwrapped.get_feature_names() != meta.get('features')):
         print(f'{tsymbol}: gScore features changed since RL model for {risk_appetite} profile was trained; retraining')
-        return None, None
+        return None, None, None
 
     #Inference only so optimizer state is not needed
     q_network = load_model(model_file, compile=False)
@@ -540,7 +605,7 @@ def load_saved_agent(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPI
     agent = SPOT_agent(max_episodes=1, obs_dim=obs_dim, actions=spot_trading_env.unwrapped.get_action_types(), q_network=q_network)
     #Inference only
     agent.epsilon = 0.0
-    return agent, meta
+    return agent, meta, spot_trading_env
 
 def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPISODES, test_days=TEST_TRADING_DAYS):
     #Clear Keras session to avoid ballooning system RAM usage
@@ -551,7 +616,7 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
 
     if (not env.has_sufficient_training_data()):
         print(f'{tsymbol}: Insufficient history to train {risk_appetite} profile: need {env.max_trading_days} trading days after {env.min_start_index} warmup days before train end date {env.train_end_date}. Try a smaller --test_days')
-        return None, None
+        return None, None, None
 
     print(f'{tsymbol}: Training {risk_appetite} profile on data up to {env.train_end_date} ({max_episodes} episodes)')
 
@@ -577,7 +642,7 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
 
         while not done:
             #Get action based on policy.
-            action = spot_trading_agent.epsilon_greedy_policy(curr_state.reshape(-1, obs_dim[0]), curr_valid_actions)
+            action = spot_trading_agent.epsilon_greedy_policy(curr_state, curr_valid_actions)
 
             #Get reward and observation of next state
             next_state, reward, terminated, truncated, info = spot_trading_env.step(action)
@@ -585,7 +650,7 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
 
             #Rule based acions for next state
             next_valid_actions = info['valid_actions']
- 
+
             #Accumulate rewards per step
             curr_episode_rewards += reward
 
@@ -626,7 +691,7 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
 
     #Inference only from here on
     spot_trading_agent.epsilon = 0.0
-    return spot_trading_agent, meta
+    return spot_trading_agent, meta, spot_trading_env
 
 def measure_swings(buy_cycle, sell_cycle, start_index, end_index):
     #gScore swings have no fixed period (like an unaligned pendulum) so measure them from history.
@@ -741,17 +806,16 @@ def score_skips(env, skips, end_index, horizon=GAMMA_HORIZON_DAYS):
 
     return stats, pd.DataFrame(rows, columns=['Date', 'Skipped', 'Price', price_col, return_col, 'Edge_Pct', 'Outcome'])
 
-def spot_agent_run(tsymbol, path, risk_appetite, agent, meta):
+def spot_agent_run(tsymbol, path, risk_appetite, agent, meta, spot_trading_env=None):
     #Out-of-sample test over all data after the training period for both the trained agent (greedy, no learning)
     #and the rules-only baseline. Also gives suggestions for the latest trading day.
-    spot_trading_env = make_env(tsymbol, risk_appetite, train_end_date=meta['train_end_date'])
+    if (spot_trading_env is None):
+        spot_trading_env = make_env(tsymbol, risk_appetite, train_end_date=meta['train_end_date'])
     env = spot_trading_env.unwrapped
-    obs_dim = env.observation_space.shape
     start_index = env.train_end_index
-    end_index = len(env.SPOT_vals)
+    end_index = env.num_rows
     last_index = (end_index - 1)
-
-    agent_policy = lambda state, valid_actions: agent.default_policy(state.reshape(-1, obs_dim[0]), valid_actions)
+    agent_policy = lambda state, valid_actions: agent.default_policy(state, valid_actions)
     agent_stats, agent_transactions, agent_skips = run_policy(spot_trading_env, start_index, end_index, agent_policy, 'Agent')
     rules_stats, rules_transactions, _ = run_policy(spot_trading_env, start_index, end_index, rules_only_policy, 'Rules')
     skip_stats, df_skips = score_skips(env, agent_skips, end_index)
@@ -850,16 +914,16 @@ def main():
         ticker_summaries = []
         try:
             for risk_appetite in trading_profiles:
-                agent, meta = (None, None) if args.retrain else load_saved_agent(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
+                agent, meta, spot_trading_env = (None, None, None) if args.retrain else load_saved_agent(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
 
                 if (agent is None):
-                    agent, meta = spot_agent_training(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
+                    agent, meta, spot_trading_env = spot_agent_training(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
                     if (agent is None):
                         continue
                 else:
                     print(f'{tsymbol}: Using saved RL model for {risk_appetite} profile (trained on data up to {meta["train_end_date"]})')
 
-                summary = spot_agent_run(tsymbol, path, risk_appetite, agent, meta)
+                summary = spot_agent_run(tsymbol, path, risk_appetite, agent, meta, spot_trading_env=spot_trading_env)
                 #Swing timing doesn't depend on profile so print it once per ticker
                 print_summary(summary, print_swings=(not ticker_summaries))
                 ticker_summaries.append(summary)
