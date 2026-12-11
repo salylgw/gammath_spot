@@ -84,18 +84,14 @@ class GSD:
             try:
                 #Get stock options data
                 gso.get_options_data(tsymbol, provider, path)
-            except ValueError:
-                print(f'Error while getting stock options data for {tsymbol}')
-            except RuntimeError:
-                print(f'Could not get stock options data for {tsymbol}')
+            except (ValueError, RuntimeError) as e:
+                print(f'\nWarning {e} for {tsymbol}')
 
         try:
             #Get stock history
             result = gsh.get_ticker_history(tsymbol, provider, path)
-        except ValueError:
-            print(f'\nError while getting ticker price history for {tsymbol}')
-        except RuntimeError:
-            print(f'\nCould not get stock price history data for {tsymbol}')
+        except (ValueError, RuntimeError) as e:
+            print(f'\nWarning {e} for {tsymbol}')
 
 
 #        try:
