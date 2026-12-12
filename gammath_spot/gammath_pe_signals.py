@@ -29,6 +29,8 @@ def get_pe_signals(tsymbol, df_summ, path):
     pe_max_score = 4
 
     path = path / 'SP500'
+    #Sector average PE reference (only used for signals info). If it doesn't exist then averages aren't shown.
+    df_sp = pd.DataFrame(columns=['Symbol'])
     try:
         if (path / 'SP500_SEC_PES.csv').exists():
             df_sp = pd.read_csv(path / 'SP500_SEC_PES.csv')
@@ -69,6 +71,8 @@ def get_pe_signals(tsymbol, df_summ, path):
 
     avg_tpe = 0
     avg_fpe = 0
+    avg_tpe_string = 'No Avg TPE data'
+    avg_fpe_string = 'No Avg FPE data'
 
     len_df_sp = len(df_sp)
 
@@ -98,10 +102,6 @@ def get_pe_signals(tsymbol, df_summ, path):
             # Currently, this avg is based on very limited data and also does not include sub-sectors
             # For now just use this for logging for later manual and rough comparison
             break
-
-    if (i == (len_df_sp-1)):
-        avg_tpe_string = 'No Avg TPE data'
-        avg_fpe_string = 'No Avg FPE data'
 
 
     pe_grec = f'pe_gscore:{pe_gscore}/{pe_max_score}'
