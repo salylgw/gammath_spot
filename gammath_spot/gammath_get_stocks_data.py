@@ -33,6 +33,7 @@ try:
     from gammath_spot import gammath_get_stocks_financials as gsf
     from gammath_spot import gammath_get_stocks_history as gsh
     from gammath_spot import gammath_get_stocks_options_data as gso
+    from gammath_spot import gammath_get_stocks_sentiments as gssn
 #    from gammath_spot import gammath_get_stcktwts as ggstw
 #    from gammath_spot import gammath_get_stocks_calendar as gsc
     from gammath_spot import gammath_utils as gut
@@ -43,6 +44,7 @@ except:
     import gammath_get_stocks_financials as gsf
     import gammath_get_stocks_history as gsh
     import gammath_get_stocks_options_data as gso
+    import gammath_get_stocks_sentiments as gssn
 #    import gammath_get_stcktwts as ggstw
 #    import gammath_get_stocks_calendar as gsc
     import gammath_utils as gut
@@ -84,6 +86,14 @@ class GSD:
             try:
                 #Get stock options data
                 gso.get_options_data(tsymbol, provider, path)
+            except (ValueError, RuntimeError) as e:
+                print(f'\nWarning {e} for {tsymbol}')
+
+        #Skip news sentiment data if the provider doesn't have it
+        if provider.supports_sentiments():
+            try:
+                #Get stock news sentiment data
+                gssn.get_sentiments_data(tsymbol, provider, path)
             except (ValueError, RuntimeError) as e:
                 print(f'\nWarning {e} for {tsymbol}')
 

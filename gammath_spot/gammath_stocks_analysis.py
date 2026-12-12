@@ -45,6 +45,8 @@ try:
     from gammath_spot import gammath_si_charts as gsc
     from gammath_spot import gammath_tc as gtc
     from gammath_spot import gammath_utils as gut
+    from gammath_spot import gammath_data_provider as gdp
+    from gammath_spot import gammath_get_stocks_sentiments as gssn
 #    from gammath_spot import gammath_news_sentiment as gns
 except:
     import gammath_price_signals as gps
@@ -71,6 +73,8 @@ except:
     import gammath_si_charts as gsc
     import gammath_tc as gtc
     import gammath_utils as gut
+    import gammath_data_provider as gdp
+    import gammath_get_stocks_sentiments as gssn
 #    import gammath_news_sentiment as gns
 try:
     from gammath_spot import gammath_market_time as gmt
@@ -436,6 +440,15 @@ class GSA:
 
         fast_final_score = round((fast/20), 3)
         overall_sci_gscore += fast_final_score
+
+        #Sentiment analysis (only for providers with sentiment data; uses the data saved by the scraper)
+        #Not saved or included in the SCI gScore yet (scoring is work in progress)
+        try:
+            provider = gdp.get_default_provider()
+            if provider.supports_sentiments():
+                sentiment_analysis = provider.get_sentiment_analysis(tsymbol, gssn.read_sentiments_data(tsymbol, path))
+        except:
+            print('\nERROR: while getting sentiment signals for ', tsymbol, ': ', sys.exc_info()[0])
 
 #        try:
 #            stock_news_sentiment_score = gns.get_news_hl_sentiment_score(tsymbol, path)

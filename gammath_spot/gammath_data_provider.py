@@ -144,6 +144,29 @@ class DataProvider:
         """
         raise NotImplementedError
 
+    def supports_sentiments(self):
+        """
+        True if the provider has sentiments data. If False, the scraper skips sentiment data (no sentiment file
+        is saved) and the analysis skips the sentimenta analysis.
+        """
+        return False
+
+    def get_sentiments(self, tsymbol):
+        """
+        Sentiments for the stock. Only called if supports_sentiments() is True.
+
+        Returns DataFrame with columns date ('YYYY-MM-DD'), count (number of articles) and normalized
+        (sentiment, -1 to 1). Empty if no sentiment data.
+        """
+        raise NotImplementedError
+
+    def get_sentiment_analysis(self, tsymbol, sentiments):
+        """
+        Sentiment indicator computed from the data returned by get_sentiments() (as saved by the scraper).
+        Only called by the analysis if supports_sentiments() is True. Provider specific; returns dict or None.
+        """
+        raise NotImplementedError
+
     def get_quarterly_balance_sheet(self, tsymbol):
         """
         Optional. Returns DataFrame (line items as rows, quarter dates as columns) or None if not supported.
