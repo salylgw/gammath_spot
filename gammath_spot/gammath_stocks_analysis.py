@@ -84,7 +84,7 @@ except:
 import sys
 
 class GSA:
-    def do_stock_history_analysis(self, tsymbol, path, df, need_signals_info=True, generate_charts=False):
+    def do_stock_history_analysis(self, tsymbol, path, df, need_signals_info=True, generate_charts=False, lt_df=None):
 
         overall_sh_gscore = 0
         sh_signals = ''
@@ -230,7 +230,8 @@ class GSA:
                 probability_log = ''
 
                 #Probability signals are informational only (not part of SH_gScore) so skip when signals info isn't needed (e.g. gScores history)
-                probability_score, prob_max_score, probability_log = gproba.get_probabilty_signals(tsymbol, df, path)
+                #Logistic regression uses longer history (lt_df; up to 20 years) when provided
+                probability_score, prob_max_score, probability_log = gproba.get_probabilty_signals(tsymbol, df, path, lt_df)
             except RuntimeError:
                 print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
             except ValueError:
@@ -529,7 +530,8 @@ class GSA:
             return
 
         try:
-            sh_gScore_df, sh_signals = self.do_stock_history_analysis(tsymbol, path, df, True, generate_charts)
+            #Full price history (not limited to 5Y) for long term probability signals
+            sh_gScore_df, sh_signals = self.do_stock_history_analysis(tsymbol, path, df, True, generate_charts, df_orig)
         except:
             print('\nERROR: while computing stock history specific gscore for ', tsymbol, ': ', sys.exc_info()[0])
 

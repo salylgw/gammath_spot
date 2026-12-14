@@ -368,26 +368,24 @@ def check_if_same_day(fstat):
     #Compare full date (not just day of month) of last modification with today (both in market time)
     return (gmt.market_date_from_timestamp(fstat.st_mtime) == gmt.market_today())
 
+#End index (position in prices) of each n days interval used by get_price_sigmoid (oldest first)
+def get_price_sigmoid_end_indices(prices_len, n_days_interval):
+
+    if (n_days_interval <= 0):
+        raise ValueError('Invalid interval')
+
+    #Consecutive non-overlapping intervals that end at the last price; leading prices that don't fill an interval are unused
+    return np.arange(prices_len-1, n_days_interval-1, -n_days_interval)[::-1]
+
 #Common function to generate price sigmoid
 #Specify 'n' days interval for checking the diff
 def get_price_sigmoid(prices, n_days_interval):
 
-    prices_len = len(prices)
-    start_index = (prices_len % n_days_interval)
-    end_index = (prices_len - n_days_interval)
+    #One value per interval (see get_price_sigmoid_end_indices): 1 if price at the end >= price at the start else 0
+    prices_na = np.asarray(prices, dtype=float).ravel()
+    ends = get_price_sigmoid_end_indices(len(prices_na), n_days_interval)
 
-    #Zero-initialize the sigmoid
-    prices_sigmoid = pd.Series(0, pd.RangeIndex((prices_len-start_index)//n_days_interval))
-    j = 1
-
-    #First element of sigmoid is set to 0; next ascending val then 1 else 0
-    for i in range(start_index, end_index, n_days_interval):
-        if (prices[i] <= prices[i+n_days_interval]):
-            prices_sigmoid[j] = 1
-        else:
-            prices_sigmoid[j] = 0
-        j += 1
-
+    prices_sigmoid = pd.Series((prices_na[ends-n_days_interval] <= prices_na[ends]).astype(int))
 
     return (prices_sigmoid)
 

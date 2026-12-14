@@ -40,7 +40,8 @@ def get_mi_scores(features, target_variable, type):
         #Get price sigmoid (1-day interval)
         ps = gut.get_price_sigmoid(target_variable, 1)
 
-        mi = mutual_info_classif(features, ps)
+        #Sigmoid has no value for the first day (no previous price); align with features from the second day
+        mi = mutual_info_classif(features.iloc[-len(ps):], ps)
         mi_pd_series = pd.Series(mi, index=features.columns)
     else:
         raise ValueError('Invalid type')

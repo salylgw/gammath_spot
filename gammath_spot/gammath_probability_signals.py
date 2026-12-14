@@ -18,20 +18,41 @@
 __author__ = 'Salyl Bhagwat'
 __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
+from pathlib import Path
+
+import pandas as pd
+
 try:
     from gammath_spot.gammath_pdp import get_price_dir_probability
-    from gammath_spot.gammath_lgstic_signals import get_lgstic_signals
+    from gammath_spot.gammath_lgstic_signals import get_lgstic_signals, get_dates, LGSTIC_HISTORY_YEARS
 except:
     from gammath_pdp import get_price_dir_probability
-    from gammath_lgstic_signals import get_lgstic_signals
+    from gammath_lgstic_signals import get_lgstic_signals, get_dates, LGSTIC_HISTORY_YEARS
 
-def get_probabilty_signals(tsymbol, df, path):
+ENOUGH_HISTORY_NOTE = 'ENOUGH_HISTORY'
+NOT_ENOUGH_HISTORY_NOTE = 'NOT_ENOUGH_HISTORY_FOR_LONG_TERM_PROBABILITY'
+
+PROBABILITY_COLUMNS = ('Date', 'Up_Probability', 'Probability_Score', 'Accuracy', 'Intervals', 'History_Years', 'Enough_History', 'Note')
+
+def get_lt_history(df, lt_df):
+    #Longer history for logistic regression, cut at the last date of df (no lookahead); df when not provided
+    if (lt_df is None) or (len(lt_df) == 0):
+        return df
+
+    as_of = get_dates([df.Date.iloc[-1]]).iloc[0]
+    known = (get_dates(lt_df.Date) <= as_of).to_numpy()
+
+    return lt_df[known].reset_index(drop=True)
+
+def get_probabilty_signals(tsymbol, df, path, lt_df=None):
     """
     Generate score based on empirical next day probability,
-    and 1-month trend probability
+    and 1-month trend probability (weighted logistic regression over up to 20 years of lt_df history).
+    Not enough (less than 20 years) history is noted and flagged.
+    Saves results to <tsymbol>_probability.csv.
     """
     _, pdp_log = get_price_dir_probability(df)
-    after_month_p, lgstic_log = get_lgstic_signals(tsymbol, df, path)
+    after_month_p, lgstic_log, lgstic_info = get_lgstic_signals(tsymbol, get_lt_history(df, lt_df), path)
 
     if (after_month_p < 0.4):
         probability_score = -1.0
@@ -49,8 +70,30 @@ def get_probabilty_signals(tsymbol, df, path):
     prob_max_score = 10
     probability_score = round(probability_score*10)
     prob_string = f'Probabilities score: {probability_score}/{prob_max_score}'
-
     probability_log = f'{prob_string}\n{pdp_log}\n{lgstic_log}'
 
-    return probability_score, prob_max_score, probability_log
+    enough_history = lgstic_info['enough_history']
+    if enough_history:
+        note = ENOUGH_HISTORY_NOTE
+    else:
+        note = NOT_ENOUGH_HISTORY_NOTE
+        probability_log = f'{probability_log}\nNote: {NOT_ENOUGH_HISTORY_NOTE} (history: {lgstic_info["history_years"]} years; needs {LGSTIC_HISTORY_YEARS})'
 
+    #Save probability and history flag for later reference
+    prob_df = pd.DataFrame([{
+        'Date': str(df.Date.iloc[-1]).split(' ')[0],
+        'Up_Probability': after_month_p,
+        'Probability_Score': probability_score,
+        'Accuracy': lgstic_info['accuracy'],
+        'Intervals': lgstic_info['intervals'],
+        'History_Years': lgstic_info['history_years'],
+        'Enough_History': enough_history,
+        'Note': note,
+    }], columns=PROBABILITY_COLUMNS)
+
+    try:
+        prob_df.to_csv(Path(path) / f'{tsymbol}_probability.csv', index=False)
+    except OSError:
+        print(f'\nERROR: saving probability data for {tsymbol}')
+
+    return probability_score, prob_max_score, probability_log
