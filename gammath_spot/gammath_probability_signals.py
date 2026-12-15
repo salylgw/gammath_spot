@@ -77,7 +77,7 @@ def get_probabilty_signals(tsymbol, df, path, lt_df=None):
         note = ENOUGH_HISTORY_NOTE
     else:
         note = NOT_ENOUGH_HISTORY_NOTE
-        probability_log = f'{probability_log}\nNote: {NOT_ENOUGH_HISTORY_NOTE} (history: {lgstic_info["history_years"]} years; needs {LGSTIC_HISTORY_YEARS})'
+        probability_log = f'{probability_log}\nProbability Info: {NOT_ENOUGH_HISTORY_NOTE} (history: {lgstic_info["history_years"]} years; needs {LGSTIC_HISTORY_YEARS})'
 
     #Save probability and history flag for later reference
     prob_df = pd.DataFrame([{
