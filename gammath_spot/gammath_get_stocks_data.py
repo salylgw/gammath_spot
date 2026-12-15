@@ -51,10 +51,19 @@ except:
     import gammath_data_provider as gdp
 #    import bardgen_stock_news as bgsn
 
+#What the scraper gets for each stock (default: everything):
+#  SCRAPE_HISTORY: price history (used by the stock history based gScore: SH_gScore)
+#  SCRAPE_DETAILS: summary, financials, options and news sentiment data (used by SCI_gScore and the signals)
+#A data provider with a limited API call budget can get the history of all stocks and the details for a subset only.
+SCRAPE_HISTORY = 'history'
+SCRAPE_DETAILS = 'details'
+SCRAPE_ALL = frozenset({SCRAPE_HISTORY, SCRAPE_DETAILS})
+
 class GSD:
-    def get_stocks_data(self, tsymbol, provider=None):
+    def get_stocks_data(self, tsymbol, provider=None, parts=SCRAPE_ALL):
 
         #Get data for stock ticker symbol from the data provider (default: Yahoo Finance)
+        #parts: what to get (SCRAPE_HISTORY and/or SCRAPE_DETAILS; default: everything)
 
         if (len(tsymbol) == 0):
             raise ValueError('Invalid ticker symbol')
@@ -68,6 +77,30 @@ class GSD:
         if provider is None:
             provider = gdp.get_default_provider()
 
+        if (SCRAPE_DETAILS in parts):
+            self.get_stock_details(tsymbol, provider, path)
+
+        if (SCRAPE_HISTORY in parts):
+            try:
+                #Get stock history
+                result = gsh.get_ticker_history(tsymbol, provider, path)
+            except (ValueError, RuntimeError) as e:
+                print(f'\nWarning {e} for {tsymbol}')
+
+
+#        try:
+            #Get stocks news headlines
+#            bgsn.get_stock_news_headlines(tsymbol, path)
+#        except:
+#            print(f'\nCould not get stock news headlines for {tsymbol}')
+
+        #Release per-symbol provider resources
+        provider.release(tsymbol)
+        return
+
+    def get_stock_details(self, tsymbol, provider, path):
+
+        #Get summary, financials, options and news sentiment data
         try:
             #Get stock info
             gss.get_ticker_summary(tsymbol, provider, path)
@@ -96,20 +129,3 @@ class GSD:
                 gssn.get_sentiments_data(tsymbol, provider, path)
             except (ValueError, RuntimeError) as e:
                 print(f'\nWarning {e} for {tsymbol}')
-
-        try:
-            #Get stock history
-            result = gsh.get_ticker_history(tsymbol, provider, path)
-        except (ValueError, RuntimeError) as e:
-            print(f'\nWarning {e} for {tsymbol}')
-
-
-#        try:
-            #Get stocks news headlines
-#            bgsn.get_stock_news_headlines(tsymbol, path)
-#        except:
-#            print(f'\nCould not get stock news headlines for {tsymbol}')
-
-        #Release per-symbol provider resources
-        provider.release(tsymbol)
-        return

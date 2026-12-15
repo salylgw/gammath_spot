@@ -484,7 +484,9 @@ class GSA:
 
         return sci_gScore_df, sci_signals
 
-    def do_stock_analysis_and_compute_score(self, tsymbol, SH_only, generate_charts=False):
+    def do_stock_analysis_and_compute_score(self, tsymbol, SH_only, generate_charts=False, save_gscores=False):
+        #SH_only: compute only SH_gScore (from price history). save_gscores: save <tsymbol>_gscores.csv and the note
+        #in the signals file also when SH_only (gScores without SCI_gScore); they're always saved when not SH_only
 
         mtdpy, mtd5y = gut.get_min_trading_days()
         Tickers_dir = gut.get_tickers_dir()
@@ -551,6 +553,10 @@ class GSA:
 
             #Save the CSV file for later reference
             gScore_df.to_csv(path / f'{tsymbol}_gscores.csv')
+        elif save_gscores:
+            #SH only gScores (no SCI_gScore)
+            overall_signals = '\n'.join([sh_signals, note, f'SH_gScore:{sh_gScore_df.SH_gScore[0]}'])
+            sh_gScore_df.to_csv(path / f'{tsymbol}_gscores.csv')
         else:
             #SH only signals
             overall_signals = sh_signals

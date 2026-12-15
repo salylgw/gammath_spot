@@ -34,15 +34,17 @@ except ImportError:
 #Max seconds analysis and scoring of a single ticker (or S&P500) may take before termination
 TIMEOUT = 60
 
-def do_ticker_analysis_and_scoring(sym, generate_charts):
+def do_ticker_analysis_and_scoring(sym, generate_charts, sh_only=False):
     #Runs in a child process
-    gsa.GSA().do_stock_analysis_and_compute_score(sym, False, generate_charts)
+    gsa.GSA().do_stock_analysis_and_compute_score(sym, sh_only, generate_charts, save_gscores=True)
 
 def do_sp500_analysis(generate_charts):
     #Runs in a child process (for matplotlib main thread issue)
     gsa.GSA().do_sp500_analysis(generate_charts)
 
-def run_analyzer_and_scorer(sf_name, info_queue, generate_charts=False):
+def run_analyzer_and_scorer(sf_name, info_queue, generate_charts=False, sh_only=False):
+    #sh_only: compute only the stock history based gScore (SH_gScore; needs only the price history). The saved
+    #gScores then have no SCI_gScore (e.g. for stocks whose details weren't scraped)
 
     #Read the watchlist
     try:
@@ -60,7 +62,7 @@ def run_analyzer_and_scorer(sf_name, info_queue, generate_charts=False):
         print(f'\n{gut.get_usable_cpu_count()} usable CPUs\n')
 
         #One process per ticker symbol
-        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_analysis_and_scoring, (generate_charts,), info_queue, 'Scorer', TIMEOUT)
+        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_analysis_and_scoring, (generate_charts, sh_only), info_queue, 'Scorer', TIMEOUT)
 
         #Instantiate GUTILS class
         gutils = gut.GUTILS()

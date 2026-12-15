@@ -788,7 +788,8 @@ class GUTILS:
                 df_gscores = pd.read_csv(path / f'{symbol}_gscores.csv', index_col='Unnamed: 0')
                 df_b.loc[i, "Ticker"] = symbol
                 df_b.loc[i, "sh_gscore"] = df_gscores.SH_gScore[0]
-                df_b.loc[i, "sci_gscore"] = df_gscores.SCI_gScore[0]
+                #No SCI_gScore when only SH_gScore is computed
+                df_b.loc[i, "sci_gscore"] = df_gscores.SCI_gScore[0] if ('SCI_gScore' in df_gscores.columns) else np.nan
 
                 f = open(path / f'{symbol}_signal.txt', 'r')
                 content = f.read()

@@ -36,12 +36,15 @@ except ImportError:
 #Max seconds scraping a single ticker may take before termination
 TIMEOUT = 120
 
-def do_ticker_scraping(sym, provider):
+def do_ticker_scraping(sym, provider, parts=ggsd.SCRAPE_ALL):
     #Runs in a child process
-    ggsd.GSD().get_stocks_data(sym, provider)
+    ggsd.GSD().get_stocks_data(sym, provider, parts)
 
-def run_scraper(sf_name, info_queue, provider=None):
+def run_scraper(sf_name, info_queue, provider=None, parts=ggsd.SCRAPE_ALL):
     #provider: gammath_data_provider.DataProvider instance to get the data from (default: Yahoo Finance)
+    #parts: what to get for each stock (gammath_get_stocks_data SCRAPE_HISTORY and/or SCRAPE_DETAILS; default: everything)
+    #  History: fear gauges, S&P500 closing data and price history of each stock
+    #  Details: S&P500 list, each stock's summary/financials/options/news sentiment data, and S&P500 sector P/E data
     #The output files are in the same format irrespective of the provider
     #Read the watchlist
     try:
@@ -58,25 +61,34 @@ def run_scraper(sf_name, info_queue, provider=None):
         if provider is None:
             provider = gdp.get_default_provider()
 
+        parts = frozenset(parts)
+        unknown = parts - ggsd.SCRAPE_ALL
+        if (unknown or (not parts)):
+            raise ValueError(f'Invalid scraper parts: {sorted(parts)}')
+
         #Instantiate GUTILS class
         gutils = gut.GUTILS()
 
-        #Fetch fear gauge
-        gutils.get_fg(provider)
+        if (ggsd.SCRAPE_HISTORY in parts):
+            #Fetch fear gauge
+            gutils.get_fg(provider)
 
-        #Fetch and save S&P500 list.
-        gutils.get_sp500_list(provider)
+        if (ggsd.SCRAPE_DETAILS in parts):
+            #Fetch and save S&P500 list.
+            gutils.get_sp500_list(provider)
 
-        #Fetch S&P500 closing data.
-        gutils.get_sp500_closing_data(provider)
+        if (ggsd.SCRAPE_HISTORY in parts):
+            #Fetch S&P500 closing data.
+            gutils.get_sp500_closing_data(provider)
 
         print(f'\n{gut.get_usable_cpu_count()} usable CPUs\n')
 
         #One process per ticker symbol
-        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_scraping, (provider,), info_queue, 'Scraper', TIMEOUT)
+        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_scraping, (provider, parts), info_queue, 'Scraper', TIMEOUT)
 
-        #Aggregate and save PE data
-        gutils.aggregate_pe_data()
+        if (ggsd.SCRAPE_DETAILS in parts):
+            #Aggregate and save PE data
+            gutils.aggregate_pe_data()
 
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Scraper', (rows_count+1))
