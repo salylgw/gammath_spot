@@ -20,6 +20,18 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
 # THIS IS PROVIDED TO MAKE IT EASY FOR BACKTESTING
 # Users will need to implement their own strategy in run_basic_backtest function
+#
+# Backtesting strategies are plug-ins: subclass Backtester and override backtest() (e.g. with a strategy tailored to
+# the characteristics of the stock), then pass an instance to gammath_stocks_backtesting.run_backtester() (or
+# GBACKTESTER.launch_backtester_thread()). Without one, get_default_backtester() is used: Backtester, i.e. the basic
+# strategy in run_basic_backtest().
+#
+# Backtester requirements:
+#  - Instances must be picklable: the backtester runs one process per ticker (spawn start method) and the
+#    backtester is pickled into each process. Keep only plain configuration as state.
+#  - backtest() saves its results to <tickers dir>/<ticker>/<ticker>_gtrades_stats_<term>_<risk_appetite>_risk_appetite.csv
+#    (columns: gut.get_trading_bt_columns()) for each term (short_term, long_term) and risk appetite (medium, high):
+#    the backtester's summary of today's actions reads them.
 
 import sys
 from pathlib import Path
@@ -304,7 +316,48 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
 
 
 
+#Terms and risk appetites the basic strategy is backtested for (the summary of today's actions reads all of them)
+BACKTEST_TERMS = ('short_term', 'long_term')
+BACKTEST_RISK_APPETITES = ('medium', 'high')
+
+#Cash available to the strategy for each backtest
+BACKTEST_MAX_CASH = 10000
+
+class Backtester:
+    """
+    Base class for backtesting strategies. See module comments for requirements.
+    """
+
+    #Name of the backtesting strategy
+    name = 'basic'
+
+    def get_name(self):
+        return self.name or type(self).__name__
+
+    def backtest(self, df, path, tsymbol):
+        """
+        Backtest the strategy on the stock and save the results (see module comments).
+
+        df: micro-gScores history (approx. last 5 years; <ticker>_micro_gscores.csv, checked against the price history)
+        path: stock's data directory (tickers/<ticker>)
+        tsymbol: ticker symbol
+
+        Default: the basic strategy (run_basic_backtest()) for each term and risk appetite.
+        """
+        for risk_appetite in BACKTEST_RISK_APPETITES:
+            for term in BACKTEST_TERMS:
+                run_basic_backtest(df, path, tsymbol, term, risk_appetite, BACKTEST_MAX_CASH)
+
+
+def get_default_backtester():
+    return Backtester()
+
+
 class GBT:
+    def __init__(self, backtester=None):
+        #backtester: Backtester instance (default: get_default_backtester())
+        self.backtester = backtester if (backtester is not None) else get_default_backtester()
+
     def run_backtest(self, tsymbol):
 
         mtdpy, mtd5y = gut.get_min_trading_days()
@@ -345,9 +398,5 @@ class GBT:
             print('\nERROR: Backtesting data initialization failed for symbol ', tsymbol)
             return
 
-        #You can call your own backtesting function here. Following is one example
-        run_basic_backtest(df_gscores_history, path, tsymbol, 'short_term', 'medium', 10000)
-        run_basic_backtest(df_gscores_history, path, tsymbol, 'long_term', 'medium', 10000)
-        run_basic_backtest(df_gscores_history, path, tsymbol, 'short_term', 'high', 10000)
-        run_basic_backtest(df_gscores_history, path, tsymbol, 'long_term', 'high', 10000)
-
+        #Run the backtesting strategy (plug-in; see Backtester)
+        self.backtester.backtest(df_gscores_history, path, tsymbol)

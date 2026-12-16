@@ -34,11 +34,13 @@ except ImportError:
 #Max seconds backtesting a single ticker may take before termination
 TIMEOUT = 60
 
-def do_ticker_backtest(sym):
+def do_ticker_backtest(sym, backtester):
     #Runs in a child process
-    gbt.GBT().run_backtest(sym)
+    gbt.GBT(backtester).run_backtest(sym)
 
-def run_backtester(sf_name, info_queue):
+
+def run_backtester(sf_name, info_queue, backtester=None):
+    #backtester: gammath_backtesting.Backtester instance (backtesting strategy; default: the basic strategy)
     #Read the watchlist
     try:
         rows_count, symbols = gut.read_watchlist_symbols(sf_name)
@@ -54,8 +56,13 @@ def run_backtester(sf_name, info_queue):
     try:
         print(f'\n{gut.get_usable_cpu_count()} usable CPUs\n')
 
+        if backtester is None:
+            backtester = gbt.get_default_backtester()
+
+        print(f'Backtesting strategy: {backtester.get_name()}\n')
+
         #One process per ticker symbol
-        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_backtest, (), info_queue, 'Backtester', TIMEOUT)
+        gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_backtest, (backtester,), info_queue, 'Backtester', TIMEOUT)
 
         #Instantiate GUTILS class
         gutils = gut.GUTILS()
@@ -95,8 +102,8 @@ class GBACKTESTER:
     def __init__(self):
         self.backtester_thread = None
 
-    def launch_backtester_thread(self, watchlist, info_queue):
-        self.backtester_thread = threading.Thread(name='Backtester_main_thread', target=run_backtester, args=(watchlist,info_queue,))
+    def launch_backtester_thread(self, watchlist, info_queue, backtester=None):
+        self.backtester_thread = threading.Thread(name='Backtester_main_thread', target=run_backtester, args=(watchlist,info_queue,backtester,))
         self.backtester_thread.start()
 
     def backtester_thread_is_alive(self):
