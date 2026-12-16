@@ -167,6 +167,22 @@ class DataProvider:
         """
         raise NotImplementedError
 
+    def supports_analyst_ratings(self, tsymbol):
+        """
+        True if the provider has analyst ratings for the stock. If False, the scraper skips analyst ratings for it
+        (no analyst ratings file is saved).
+        """
+        return False
+
+    def get_analyst_ratings(self, tsymbol):
+        """
+        Analyst ratings for the stock. Only called if supports_analyst_ratings(tsymbol) is True.
+
+        Returns dict with (any subset of) keys: rating (consensus rating), target_price (consensus target price),
+        strong_buy, buy, hold, sell, strong_sell (number of analysts). Empty if no analyst ratings.
+        """
+        raise NotImplementedError
+
     def get_quarterly_balance_sheet(self, tsymbol):
         """
         Optional. Returns DataFrame (line items as rows, quarter dates as columns) or None if not supported.

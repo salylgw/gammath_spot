@@ -34,6 +34,7 @@ try:
     from gammath_spot import gammath_get_stocks_history as gsh
     from gammath_spot import gammath_get_stocks_options_data as gso
     from gammath_spot import gammath_get_stocks_sentiments as gssn
+    from gammath_spot import gammath_get_stocks_analyst_ratings as gsar
 #    from gammath_spot import gammath_get_stcktwts as ggstw
 #    from gammath_spot import gammath_get_stocks_calendar as gsc
     from gammath_spot import gammath_utils as gut
@@ -45,6 +46,7 @@ except:
     import gammath_get_stocks_history as gsh
     import gammath_get_stocks_options_data as gso
     import gammath_get_stocks_sentiments as gssn
+    import gammath_get_stocks_analyst_ratings as gsar
 #    import gammath_get_stcktwts as ggstw
 #    import gammath_get_stocks_calendar as gsc
     import gammath_utils as gut
@@ -53,7 +55,8 @@ except:
 
 #What the scraper gets for each stock (default: everything):
 #  SCRAPE_HISTORY: price history (used by the stock history based gScore: SH_gScore)
-#  SCRAPE_DETAILS: summary, financials, options and news sentiment data (used by SCI_gScore and the signals)
+#  SCRAPE_DETAILS: summary, financials, options, news sentiment and analyst ratings data (used by SCI_gScore and the
+#  signals)
 #A data provider with a limited API call budget can get the history of all stocks and the details for a subset only.
 SCRAPE_HISTORY = 'history'
 SCRAPE_DETAILS = 'details'
@@ -100,7 +103,7 @@ class GSD:
 
     def get_stock_details(self, tsymbol, provider, path):
 
-        #Get summary, financials, options and news sentiment data
+        #Get summary, financials, options, news sentiment and analyst ratings data
         try:
             #Get stock info
             gss.get_ticker_summary(tsymbol, provider, path)
@@ -127,5 +130,13 @@ class GSD:
             try:
                 #Get stock news sentiment data
                 gssn.get_sentiments_data(tsymbol, provider, path)
+            except (ValueError, RuntimeError) as e:
+                print(f'\nWarning {e} for {tsymbol}')
+
+        #Skip analyst ratings if the provider doesn't have them for this stock
+        if provider.supports_analyst_ratings(tsymbol):
+            try:
+                #Get stock analyst ratings
+                gsar.get_analyst_ratings_data(tsymbol, provider, path)
             except (ValueError, RuntimeError) as e:
                 print(f'\nWarning {e} for {tsymbol}')
