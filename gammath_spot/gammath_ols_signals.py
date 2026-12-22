@@ -52,6 +52,17 @@ class local_OLS:
     def fit(self):
         #Get the least squares solution using closed form [better for backtesting loop]
         y, n = self.y, self.n
+
+        #Flat prices (e.g. halted/illiquid stock) have no variance so R2 is undefined (0/0).
+        #Check min/max instead of sum_sq_total as rounding in mean can make that tiny non-zero
+        if (y.min() == y.max()):
+            self.params = np.array([y[0], 0.0])
+            self.fittedvalues = np.full(n, y[0])
+            self.resid = np.zeros(n)
+            #Nothing to explain so don't treat it as a good fit
+            self.rsquared = 0.0
+            return self
+
         xc, ssd = centered_x_and_sq_d_sum(n)
         x_mean = (n-1)/2.0
         y_mean = y.mean()
