@@ -135,9 +135,10 @@ def get_price_signals(tsymbol, df):
             #New 52-week low; Log it for information
             nftwlh = 'new fiftyTwoWeekLow'
 
-    if (yearly_highest_val <= 0):
-        #New 52-week high; Log it for information
-        nftwlh = 'new fiftyTwoWeekHigh'
+    if (yearly_highest_val > yearly_lowest_val):
+        if (lp >= yearly_highest_val):
+            #New 52-week high; Log it for information
+            nftwlh = 'new fiftyTwoWeekHigh'
 
     if (last_falling_days_count > 0):
         price_dir = 'falling'
