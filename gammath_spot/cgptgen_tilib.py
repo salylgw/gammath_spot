@@ -85,13 +85,18 @@ def compute_mfi(high_prices, low_prices, close_prices, volumes, period=14):
             positive_money_flows.append(0)
             negative_money_flows.append(0)
 
-    mfi_values = np.zeros(prices_len)
+    #MFI is undefined until there are money flows of period days (0 would mean extremely oversold)
+    mfi_values = np.full(prices_len, np.nan)
 
-    for i in range(period - 1, prices_len):
-        positive_money_flow_sum = sum(positive_money_flows[i - period + 1 : i + 1])
-        negative_money_flow_sum = sum(negative_money_flows[i - period + 1 : i + 1])
+    #Money flows start at the second day, so money_flows[i - period : i] are of the period days ending at day i
+    for i in range(period, prices_len):
+        positive_money_flow_sum = sum(positive_money_flows[i - period : i])
+        negative_money_flow_sum = sum(negative_money_flows[i - period : i])
 
-        if negative_money_flow_sum == 0:
+        if positive_money_flow_sum == 0 and negative_money_flow_sum == 0:
+            #Flat prices or no volume: neutral
+            mfi = 50
+        elif negative_money_flow_sum == 0:
             mfi = 100
         else:
             money_flow_ratio = positive_money_flow_sum / negative_money_flow_sum
