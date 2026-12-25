@@ -109,7 +109,6 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
 
         #Use this ratio to compare
         curr_5y_price_ratio = (curr_tpc5y/curr_closing_price)
-        last_buy_5y_price_ratio = 0
 
         #Look for discount zone entry or if it is still in the "buy zone"
         if (((curr_sh_gscore >= MIN_SH_DISCOUNT_LEVEL) or (marked_for_buy and (curr_sh_gscore >= NEUTRAL_SH_LEVEL)))):
@@ -154,11 +153,10 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
                         ever_ran_out_of_cash = True
                         result_note = failure_note
 
+            if (buy_q):
                 #Save this for comparison during sell-side check
                 last_buy_5y_price_ratio = curr_5y_price_ratio
 
-
-            if (buy_q):
                 #Mimic a buy order
                 total_shares += buy_q
                 total_cost += (curr_closing_price*buy_q)
