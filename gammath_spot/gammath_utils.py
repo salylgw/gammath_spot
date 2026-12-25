@@ -814,8 +814,8 @@ class GUTILS:
         path = get_tickers_dir()
         df = pd.read_csv(path / 'SP500/SP500_list.csv')
 
-        #Need to calculate sector-average so rearrange
-        df_sp = df.sort_values('GICS Sector')
+        #Need to calculate sector-average so rearrange (new index to match the order of df_pe)
+        df_sp = df.sort_values('GICS Sector', ignore_index=True)
 
         df_sp_len = len(df_sp)
 
