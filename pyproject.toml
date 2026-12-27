@@ -32,6 +32,9 @@ dependencies = [
 #Only needed for gammath_trading_simulator (RL agent) and the experimental RNN predictor
 simulator = [
     "tensorflow",
+    #The last TensorFlow for Intel Macs (2.16) needs NumPy 1, which Keras 3.16 doesn't work with. pip doesn't find a working set without these limits
+    "numpy<2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "keras<3.16; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "tensorboard",
     "keras-tuner",
     "gymnasium",
