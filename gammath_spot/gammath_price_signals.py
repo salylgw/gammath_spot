@@ -227,7 +227,7 @@ def get_price_signals(tsymbol, df):
     if ((lp <= bp) or (lp >= tp)):
         if (lp <= bp):
             price_gscore += 2
-        elif (lp >= tp):
+        elif (lp >= tp): #pragma: no branch (always true here)
             price_gscore -= 2
     else:
         if ((lp > bp) and (lp < mp)):

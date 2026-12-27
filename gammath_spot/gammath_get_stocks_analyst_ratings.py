@@ -55,6 +55,7 @@ def get_analyst_ratings_data(tsymbol, provider, path):
     pd.DataFrame([row], columns=ANALYST_RATINGS_COLUMNS).to_csv(analyst_ratings_file, index=False)
     return
 
-def read_analyst_ratings_data(tsymbol, path):
-    #Analyst ratings saved by the scraper (one row)
-    return pd.read_csv(get_analyst_ratings_file(tsymbol, path))
+#DISABLED (unused): to use it again, remove one leading # from each line of this block
+#def read_analyst_ratings_data(tsymbol, path):
+#    #Analyst ratings saved by the scraper (one row)
+#    return pd.read_csv(get_analyst_ratings_file(tsymbol, path))

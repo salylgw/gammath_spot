@@ -358,10 +358,11 @@ def get_gscores_results_df_columns():
 
     return gscores_results_columns
 
-def get_news_scraper_df_columns():
-    news_scraper_df_columns = ('title', 'date', 'link', 'nhss')
-
-    return news_scraper_df_columns
+#DISABLED (unused): to use it again, remove one leading # from each line of this block
+#def get_news_scraper_df_columns():
+#    news_scraper_df_columns = ('title', 'date', 'link', 'nhss')
+#
+#    return news_scraper_df_columns
 
 def check_if_same_day(fstat):
 
@@ -495,13 +496,14 @@ _broad_fg_cache = {}
 #Markets already warned about missing fear gauge data (warn only once per process per market)
 _broad_fg_missing_warned = set()
 
-def get_broad_fear_gauge(market=DEFAULT_FG_MARKET):
-    #Returns (dates as 'YYYY-MM-DD' strings, closing values) of the market's fear gauge history or (None, None) if not available
-    cached = _get_broad_fg_cached(market)
-    if (cached is None):
-        return None, None
-
-    return cached[1], cached[2]
+#DISABLED (unused): to use it again, remove one leading # from each line of this block
+#def get_broad_fear_gauge(market=DEFAULT_FG_MARKET):
+#    #Returns (dates as 'YYYY-MM-DD' strings, closing values) of the market's fear gauge history or (None, None) if not available
+#    cached = _get_broad_fg_cached(market)
+#    if (cached is None):
+#        return None, None
+#
+#    return cached[1], cached[2]
 
 def _get_broad_fg_cached(market):
     #Returns the cache entry (mtime, dates, closes, gscores memo) of the market's fear gauge or None if not available

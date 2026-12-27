@@ -20,30 +20,31 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
 # Get mutual information score
 
-import pandas as pd
-try:
-    from gammath_spot import gammath_utils as gut
-except:
-    import gammath_utils as gut
-from sklearn.feature_selection import (mutual_info_regression, mutual_info_classif)
-
-def get_mi_scores(features, target_variable, type):
-
-    if (len(features) <= 0):
-        raise ValueError('Invalid features data')
-
-    #Check if it is for regression or classification
-    if (type == 'regression'):
-        mi = mutual_info_regression(features, target_variable)
-        mi_pd_series = pd.Series(mi, index=features.columns)
-    elif (type == 'classification'):
-        #Get price sigmoid (1-day interval)
-        ps = gut.get_price_sigmoid(target_variable, 1)
-
-        #Sigmoid has no value for the first day (no previous price); align with features from the second day
-        mi = mutual_info_classif(features.iloc[-len(ps):], ps)
-        mi_pd_series = pd.Series(mi, index=features.columns)
-    else:
-        raise ValueError('Invalid type')
-
-    return mi_pd_series
+#DISABLED (unused): to use it again, remove one leading # from each line of this block
+#import pandas as pd
+#try:
+#    from gammath_spot import gammath_utils as gut
+#except:
+#    import gammath_utils as gut
+#from sklearn.feature_selection import (mutual_info_regression, mutual_info_classif)
+#
+#def get_mi_scores(features, target_variable, type):
+#
+#    if (len(features) <= 0):
+#        raise ValueError('Invalid features data')
+#
+#    #Check if it is for regression or classification
+#    if (type == 'regression'):
+#        mi = mutual_info_regression(features, target_variable)
+#        mi_pd_series = pd.Series(mi, index=features.columns)
+#    elif (type == 'classification'):
+#        #Get price sigmoid (1-day interval)
+#        ps = gut.get_price_sigmoid(target_variable, 1)
+#
+#        #Sigmoid has no value for the first day (no previous price); align with features from the second day
+#        mi = mutual_info_classif(features.iloc[-len(ps):], ps)
+#        mi_pd_series = pd.Series(mi, index=features.columns)
+#    else:
+#        raise ValueError('Invalid type')
+#
+#    return mi_pd_series

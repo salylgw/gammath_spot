@@ -38,11 +38,11 @@ from pathlib import Path
 import pandas as pd
 try:
     from gammath_spot import gammath_utils as gut
-    from gammath_spot import gammath_mi_scores as gmis
+#    from gammath_spot import gammath_mi_scores as gmis
     from gammath_spot import gammath_mg_pca as gspca
 except:
     import gammath_utils as gut
-    import gammath_mi_scores as gmis
+#    import gammath_mi_scores as gmis
     import gammath_mg_pca as gspca
 
 

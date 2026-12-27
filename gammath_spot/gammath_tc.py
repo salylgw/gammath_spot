@@ -49,7 +49,7 @@ def get_weekly_low_indices(prices):
                 curr_lowest = prices[i]
                 curr_lowest_val_index = i
 
-            if (prev_lowest_val_index != curr_lowest_val_index):
+            if (prev_lowest_val_index != curr_lowest_val_index): #pragma: no branch (always, as each week's low is before the previous one)
                 weekly_low_indices.append(curr_lowest_val_index)
                 prev_lowest_val_index = curr_lowest_val_index
                 curr_lowest = None
@@ -120,7 +120,7 @@ def get_support_line(prices, prices_arr, refine_only_if_below):
         lp1 = prices[lp1_index]
 
         #Calculate slope for line connecting lp1 and lp2
-        if (lp1_index == lp2_index):
+        if (lp1_index == lp2_index): #pragma: no cover (can't happen: the weekly lows are different days)
             support_line_slope = 0
         else:
             support_line_slope = (lp2 - lp1)/(lp2_index - lp1_index)
@@ -178,7 +178,7 @@ def get_support_line(prices, prices_arr, refine_only_if_below):
         if (lcp > lp2):
             found_valid_line = True
             #Choose between lp2 and lp1 (whichever is closer to last price)
-            if ((lcp > lp1) and not ((lcp - lp2) < (lcp - lp1))):
+            if ((lcp > lp1) and not ((lcp - lp2) < (lcp - lp1))): #pragma: no cover (not seen: such a line would have been valid above)
                 start_point = lp1_index
                 start_value = lp1
             else:

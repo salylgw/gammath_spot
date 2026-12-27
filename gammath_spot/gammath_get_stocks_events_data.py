@@ -18,32 +18,33 @@
 __author__ = 'Salyl Bhagwat'
 __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
-from pathlib import Path
-import pandas as pd
-
-def get_events_info(tsymbol, path):
-
-    event = 'No events found'
-    event_dates = []
-
-    #Get the events data from existing file
-    if ((path / f'{tsymbol}_calendar.csv').exists()):
-
-        #Get the latest options expiry date
-        df = pd.read_csv(path / f'{tsymbol}_calendar.csv', index_col='Unnamed: 0')
-
-        num_rows = len(df.index)
-        if (num_rows != 0):
-            num_cols = len(df.columns)
-            if (num_cols != 0):
-                #For now only use Earnings event (happens to be the first event in the calendar)
-                event = df.index[0]
-
-                #Extract all event dates
-                for i in range(num_cols):
-                    event_dates.append(df[df.columns[i]][event])
-
-    events_info = f'{event}: {event_dates}'
-
-    return events_info
-
+#DISABLED (unused): to use it again, remove one leading # from each line of this block
+#from pathlib import Path
+#import pandas as pd
+#
+#def get_events_info(tsymbol, path):
+#
+#    event = 'No events found'
+#    event_dates = []
+#
+#    #Get the events data from existing file
+#    if ((path / f'{tsymbol}_calendar.csv').exists()):
+#
+#        #Get the latest options expiry date
+#        df = pd.read_csv(path / f'{tsymbol}_calendar.csv', index_col='Unnamed: 0')
+#
+#        num_rows = len(df.index)
+#        if (num_rows != 0):
+#            num_cols = len(df.columns)
+#            if (num_cols != 0):
+#                #For now only use Earnings event (happens to be the first event in the calendar)
+#                event = df.index[0]
+#
+#                #Extract all event dates
+#                for i in range(num_cols):
+#                    event_dates.append(df[df.columns[i]][event])
+#
+#    events_info = f'{event}: {event_dates}'
+#
+#    return events_info
+#

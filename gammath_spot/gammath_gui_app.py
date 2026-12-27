@@ -1096,7 +1096,7 @@ class Gammath_SPOT_GUI:
     def gui_tool_if(self, msg_queue):
 
         progress_data = 0
-        while (TRUE):
+        while (TRUE): #pragma: no branch (ends with a return)
             msg = msg_queue.get()
             try:
                 tool = msg['Tool']
@@ -1152,40 +1152,41 @@ class Gammath_SPOT_GUI:
 #            self.table_entry_handle.append(ttk.Entry(self.app_frame, width=20, textvariable=self.table_entry[i], justify='center'))
 #            self.table_entry_handle[i].grid(row=(4+i), column=2, sticky=(E))
 
-    def add_results_table_widget(self):
-        #Placeholders for results window entry fields
-        self.results_column_name_entry = []
-        self.results_column_name_entry_handle = []
-        self.results_column_value_entry = []
-        self.results_column_value_entry_handle = []
-
-        #Get column headers
-        results_main_columns = gut.get_gscores_results_df_columns()
-        num_of_columns = len(results_main_columns)
-
-        #Create a table to show results
-        for i in range(num_of_columns):
-            column_name_index = (self.MAX_WL_ENTRIES*i)
-            if (results_main_columns[i] != 'Note'):
-                entry_width = 10
-            else:
-                #Notes needs more space
-                entry_width = 30
-
-            #Compose column headers
-            self.results_column_name_entry.append(StringVar())
-            self.results_column_name_entry_handle.append(ttk.Entry(self.results_frame, width=entry_width, justify='center', textvariable=self.results_column_name_entry[i]))
-            self.results_column_name_entry[i].set(results_main_columns[i])
-            #Not editable
-            self.results_column_name_entry_handle[i]['state'] = 'readonly'
-
-            #Create a table for column values using the Entry widget
-            for j in range(self.MAX_WL_ENTRIES):
-                #Input var
-                self.results_column_value_entry.append(StringVar())
-                self.results_column_value_entry_handle.append(ttk.Entry(self.results_frame, width=entry_width, justify='center', textvariable=self.results_column_value_entry[j + column_name_index]))
-                #Not editable
-                self.results_column_value_entry_handle[j + column_name_index]['state'] = 'readonly'
+    #DISABLED (unused): to use it again, remove one leading # from each line of this block
+#    def add_results_table_widget(self):
+#        #Placeholders for results window entry fields
+#        self.results_column_name_entry = []
+#        self.results_column_name_entry_handle = []
+#        self.results_column_value_entry = []
+#        self.results_column_value_entry_handle = []
+#
+#        #Get column headers
+#        results_main_columns = gut.get_gscores_results_df_columns()
+#        num_of_columns = len(results_main_columns)
+#
+#        #Create a table to show results
+#        for i in range(num_of_columns):
+#            column_name_index = (self.MAX_WL_ENTRIES*i)
+#            if (results_main_columns[i] != 'Note'):
+#                entry_width = 10
+#            else:
+#                #Notes needs more space
+#                entry_width = 30
+#
+#            #Compose column headers
+#            self.results_column_name_entry.append(StringVar())
+#            self.results_column_name_entry_handle.append(ttk.Entry(self.results_frame, width=entry_width, justify='center', textvariable=self.results_column_name_entry[i]))
+#            self.results_column_name_entry[i].set(results_main_columns[i])
+#            #Not editable
+#            self.results_column_name_entry_handle[i]['state'] = 'readonly'
+#
+#            #Create a table for column values using the Entry widget
+#            for j in range(self.MAX_WL_ENTRIES):
+#                #Input var
+#                self.results_column_value_entry.append(StringVar())
+#                self.results_column_value_entry_handle.append(ttk.Entry(self.results_frame, width=entry_width, justify='center', textvariable=self.results_column_value_entry[j + column_name_index]))
+#                #Not editable
+#                self.results_column_value_entry_handle[j + column_name_index]['state'] = 'readonly'
 
             #Display to be done after filling in values so grid is invoked in the caller
 

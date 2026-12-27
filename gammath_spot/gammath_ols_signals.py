@@ -27,10 +27,11 @@ except:
     import gammath_utils as gut
 from functools import lru_cache
 
-def local_add_constant(x):
-    """Removing dependence on statsmodels API"""
-    #Need first column with all 1s
-    return np.column_stack([np.ones(len(x)), x])
+#DISABLED (unused): to use it again, remove one leading # from each line of this block
+#def local_add_constant(x):
+#    """Removing dependence on statsmodels API"""
+#    #Need first column with all 1s
+#    return np.column_stack([np.ones(len(x)), x])
 
 #cache and reuse same length array (help during backtesting)
 @lru_cache(maxsize=1)
