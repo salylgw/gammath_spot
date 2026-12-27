@@ -195,6 +195,7 @@ class GSA:
             curr_ker = 0
             kf_max_score = 10
             kf_signals = ''
+            kf_final_score = 0
 
             #Kalman Filter signals
             kf_df, kf_gscore, kf_max_score, kf_signals, curr_ker = gkf.get_kf_state_means(tsymbol, df)
@@ -203,7 +204,7 @@ class GSA:
 
         except RuntimeError:
             print('\nERROR: generating Kalman filter data for ', tsymbol, ': ', sys.exc_info()[0])
-        except ValueError:
+        except Exception:
             print('\nERROR: generating signals from Kalman filter data ', tsymbol, ': ', sys.exc_info()[0])
 
         #Generate and get signals based on Ordinary Least Squares line
@@ -211,15 +212,17 @@ class GSA:
             ols_df = pd.DataFrame()
             ols_gscore = 0
             ols_max_score = 10
-            ols_signals = 0
+            ols_signals = ''
+            ols_final_score = 0
 
             #Ordinary Least Squares line signals
             ols_df, ols_gscore, ols_max_score, ols_signals = gols.get_ols_signals(tsymbol, df, path)
             ols_final_score = round((ols_gscore/ols_max_score), 3)
             overall_sh_gscore += ols_final_score
+
         except RuntimeError:
             print('\nERROR: generating OLS data for ', tsymbol, ': ', sys.exc_info()[0])
-        except ValueError:
+        except Exception:
             print('\nERROR: generating signals from OLS data ', tsymbol, ': ', sys.exc_info()[0])
 
         # Probability signals
@@ -242,11 +245,12 @@ class GSA:
             current_env_confidence_score = 0
             cecs_max_score = 10
             cecs_string = ''
+            cecs_final_score = 0
 
             current_env_confidence_score, cecs_max_score, cecs_string = gcecs.get_current_env_confidence_score(df, gut.get_stock_fg_market(path, tsymbol))
             cecs_final_score = round((current_env_confidence_score/cecs_max_score), 3)
             overall_sh_gscore += cecs_final_score
-        except ValueError:
+        except Exception:
             print('\nERROR: generating current environment confidence score for ', tsymbol, ': ', sys.exc_info()[0])
 
         # Moving Technical 5Y Price Conjecture
@@ -264,6 +268,7 @@ class GSA:
             local_sr_score = 0
             local_sr_max_score = 10
             local_sr_log = ''
+            local_sr_final_score = 0
             local_sr_score, local_sr_max_score, local_sr_log = gtc.compute_support_and_resistance_levels(tsymbol, path, df, generate_charts)
             local_sr_final_score = round((local_sr_score/local_sr_max_score), 3)
             overall_sh_gscore += local_sr_final_score
@@ -430,13 +435,14 @@ class GSA:
             inshp_gscore = 0
             inshp_max_score = 2
             inshp_signals = ''
+            inshp_final_score = 0
 
             #Insider Holders Percentage signals
             #Not included in overall sci score. For reference only
             inshp_gscore, inshp_max_score, inshp_signals = ginshp.get_inshp_signals(tsymbol, df_summ)
             inshp_final_score = round((inshp_gscore/20), 3)
             fast += inshp_gscore
-        except ValueError:
+        except Exception:
             print('\nERROR: while getting inshp signals for ', tsymbol, ': ', sys.exc_info()[0])
 
         fast_final_score = round((fast/20), 3)
@@ -516,7 +522,7 @@ class GSA:
             stock_history_len = len(df)
 
             #Analyze only if we have at least 5Y price data
-            if (stock_history_len < mtd5y):
+            if (stock_history_len < mtd5y): #pragma: no cover (can't happen: already checked above)
                 print(f'History doesn\'t have 5Y worth of data. Len: {stock_history_len} for {tsymbol}')
                 raise RuntimeError('Not enough price history data')
 
