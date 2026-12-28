@@ -47,6 +47,7 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 
 import json
 import os
+import threading
 import numpy as np
 import pandas as pd
 
@@ -93,13 +94,27 @@ def read_state(path, tsymbol):
         pass
     return state
 
+def _save_file(file, write):
+    #Write to a temporary file and then replace so that the file is never partially written.
+    #Each process and thread has its own temporary file: two runs may be working on the same tickers
+    tmp_file = file.with_name(f'{file.name}.{os.getpid()}-{threading.get_ident()}.tmp')
+    try:
+        with open(tmp_file, 'w', newline='') as f:
+            write(f)
+        os.replace(tmp_file, file)
+    finally:
+        #Still there only if something failed
+        tmp_file.unlink(missing_ok=True)
+
+def _write_json(file, data):
+    _save_file(file, lambda f: json.dump(data, f, indent=2))
+
+def save_csv(df, file, **options):
+    #For files that another run may be reading at the same time
+    _save_file(file, lambda f: df.to_csv(f, **options))
+
 def write_state(path, tsymbol, state):
-    #Write to a temporary file and then replace so that the state file is never partially written
-    state_file = _state_file(path, tsymbol)
-    tmp_file = state_file.with_name(state_file.name + '.tmp')
-    with open(tmp_file, 'w') as f:
-        json.dump(state, f, indent=2)
-    os.replace(tmp_file, state_file)
+    _write_json(_state_file(path, tsymbol), state)
 
 def _dates(index):
     #Date part of saved ('YYYY-MM-DD HH:MM:SS-05:00' strings) or fetched (DatetimeIndex) history index
@@ -241,11 +256,7 @@ def read_fg_state(tickers_path):
         return {}
 
 def write_fg_state(tickers_path, fg_state):
-    state_file = tickers_path / FG_STATE_FILE
-    tmp_file = state_file.with_name(state_file.name + '.tmp')
-    with open(tmp_file, 'w') as f:
-        json.dump(fg_state, f, indent=2)
-    os.replace(tmp_file, state_file)
+    _write_json(tickers_path / FG_STATE_FILE, fg_state)
 
 def get_fg_epoch(fg_state, market):
     """

@@ -159,7 +159,7 @@ class GSH:
                 df_gscores = interim_df_gscores
 
             #Save gscores history
-            df_gscores.to_csv(micro_gscores_file)
+            gdst.save_csv(df_gscores, micro_gscores_file)
 
             #Saved micro-gScores are now consistent with the price history
             data_state = gdst.read_state(path, tsymbol)
@@ -170,7 +170,7 @@ class GSH:
             gdst.write_state(path, tsymbol, data_state)
 
             pca_gscores_df = gspca.get_pca_derived_gscores(df_gscores[['Price', 'RSI', 'BBANDS', 'MACD', 'KF', 'OLS', 'MFI', 'Stoch', 'CECS', 'LSR']])
-            pca_gscores_df.to_csv(path / f'{tsymbol}_weighted_gscores.csv')
+            gdst.save_csv(pca_gscores_df, path / f'{tsymbol}_weighted_gscores.csv')
 
             if generate_charts:
                 #Import matplotlib only when charts are needed (avoid unnecessry import in each process)

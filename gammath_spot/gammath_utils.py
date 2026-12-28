@@ -419,8 +419,12 @@ def get_watchlist_list():
 
     #Extract watchlists (name and paths)
     for file in fp_list:
-        #Read the file
-        df = pd.read_csv(file)
+        #Read the file. One that can't be read (e.g. empty) must not stop the others from being listed
+        try:
+            df = pd.read_csv(file)
+        except Exception:
+            print(f'Skipped {os.path.basename(file)}: not a readable CSV file')
+            continue
         #Check if it has only Symbol column
         if ((len(df.columns) == 1) and (df.columns[0] == 'Symbol')):
             #Name with full path
@@ -689,7 +693,7 @@ class GUTILS:
             elif (df_saved is not None):
                 print(f'\n{market} fear gauge changed: {info.get("reason", "")}')
 
-            fg_data.to_csv(fg_file)
+            gdst.save_csv(fg_data, fg_file)
 
             if (changed):
                 market_state['epoch'] += 1
@@ -708,7 +712,7 @@ class GUTILS:
             fg_close = align_to_trading_days(fg_data, DEFAULT_FG_MARKET)['Close'].dropna()
             fg_close.index = fg_close.index.strftime('%Y-%m-%d')
             fg_close.index.name = 'DATE'
-            fg_close[fg_close.index >= '2010-01-01'].rename(fg).to_csv(path / f'{fg}_fear_gauge.csv')
+            gdst.save_csv(fg_close[fg_close.index >= '2010-01-01'].rename(fg), path / f'{fg}_fear_gauge.csv')
 
     def get_sp500_list(self, provider=None):
         if provider is None:
@@ -750,11 +754,11 @@ class GUTILS:
             sp500 = gds.validate_sp500_list(sp500)
 
             #Save the history for reference and processing
-            sp500.to_csv(sp500_list_file, index=False)
+            gdst.save_csv(sp500, sp500_list_file, index=False)
 
             #Save S&P500 as a watchlist
             root_path = Path(f'{path}/../..')
-            sp500.Symbol.to_csv(root_path / f'SP500_watchlist.csv', index=False)
+            gdst.save_csv(sp500.Symbol, root_path / f'SP500_watchlist.csv', index=False)
 
             if new_cache_token:
                 sp500_etag_file.write_text(new_cache_token)

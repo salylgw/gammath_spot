@@ -118,7 +118,7 @@ def get_ticker_history(tsymbol, provider, path, index_name=None):
 
     try:
         #Save the history file without nan-rows for processing
-        stock_history.to_csv(history_file)
+        gdst.save_csv(stock_history, history_file)
     except:
         raise RuntimeError('Stock history file RW error')
 
