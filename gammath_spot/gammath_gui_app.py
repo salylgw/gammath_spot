@@ -36,7 +36,6 @@ from tkinter import filedialog
 import threading, queue
 import webbrowser as wb
 from pathlib import Path
-import pandas as pd
 try:
     from gammath_spot import gammath_utils as gut
     from gammath_spot import gammath_stocks_data_scraper as gsds
@@ -53,6 +52,9 @@ except:
     import gammath_stocks_gscores_historian as gsgh
     import gammath_stocks_backtesting as gsbt
     import gammath_stocks_screener as gssc
+
+#After gammath_utils, which limits numerical libraries to one thread before they're loaded
+import pandas as pd
 
 class Gammath_SPOT_GUI:
 

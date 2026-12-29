@@ -22,13 +22,15 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 import argparse
 import sys
 from pathlib import Path
-import pandas as pd
 import threading, queue
 
 try:
     from gammath_spot import gammath_utils as gut
 except:
     import gammath_utils as gut
+
+#After gammath_utils, which limits numerical libraries to one thread before they're loaded
+import pandas as pd
 
 
 def run_screener(sf_name, info_queue):

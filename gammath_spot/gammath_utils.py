@@ -26,6 +26,23 @@ import time
 from pathlib import Path
 import warnings
 
+#Numerical libraries (numpy/BLAS/numexpr etc.) may spawn multiple threads per process.
+#We already run one process per usable CPU so limit each process to one thread to avoid
+#oversubscribing CPUs and to have predictable multicore use.
+#These must be in the environment before a process imports numpy, so this is done before the
+#imports below (and modules that import numpy or pandas must import gammath_utils first). Child processes are spawned
+#so they inherit the parent's environment at the time they are started.
+SINGLE_THREAD_ENV_VARS = ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS')
+
+def limit_threads_per_process():
+    for var in SINGLE_THREAD_ENV_VARS:
+        #Only write when needed. Modifying the environment isn't thread-safe and this
+        #may be called from tool threads (GUI) after the first call made at import time
+        if (os.environ.get(var) != '1'):
+            os.environ[var] = '1'
+
+limit_threads_per_process()
+
 #Pandas4Warning only exists in pandas 3.x (Python 3.11+); skip the filter on older pandas
 try:
     from pandas.errors import Pandas4Warning
@@ -98,20 +115,6 @@ def get_usable_cpu_count():
         cores_to_use = 1
 
     return cores_to_use
-
-#Numerical libraries (numpy/BLAS/numexpr etc.) may spawn multiple threads per process.
-#We already run one process per usable CPU so limit each process to one thread to avoid
-#oversubscribing CPUs and to have predictable multicore use.
-#These must be in the environment before a process imports numpy. Child processes are spawned
-#so they inherit the parent's environment at the time they are started.
-SINGLE_THREAD_ENV_VARS = ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS')
-
-def limit_threads_per_process():
-    for var in SINGLE_THREAD_ENV_VARS:
-        #Only write when needed. Modifying the environment isn't thread-safe and this
-        #may be called from tool threads (GUI) after the first call made at import time
-        if (os.environ.get(var) != '1'):
-            os.environ[var] = '1'
 
 def read_watchlist_symbols(sf_name):
     """
