@@ -78,6 +78,7 @@ def get_macd_signals(tsymbol, df, path):
     macd_pos_diff_count_series = np.full(macd_len, np.nan)
     macd_pos_diff_count_index = 0
 
+    #Diffs are not rounded as that would make scores depend on the price scale
     #Maintain the count and diff when MACD indicates -ve trend and +ve trend
     #Numpy array for fast element access in the loop
     macd_histogram_na = macd_histogram.to_numpy()
@@ -91,7 +92,7 @@ def get_macd_signals(tsymbol, df, path):
             curr_days_in_positive = 1
             curr_days_in_negative = 0
             last_buy_signal_index = i+1
-            curr_macd_pdiff = round(macd_histogram_na[i+1], 3)
+            curr_macd_pdiff = macd_histogram_na[i+1]
             macd_pos_diff_count_series[macd_pos_diff_count_index] = curr_macd_pdiff
             macd_pos_diff_count_index += 1
         elif ((macd_histogram_na[i] >= 0) and (macd_histogram_na[i+1] < 0)):
@@ -104,18 +105,18 @@ def get_macd_signals(tsymbol, df, path):
             curr_days_in_negative = 1
             curr_days_in_positive = 0
             last_sell_signal_index = i+1
-            curr_macd_ndiff = round(abs(macd_histogram_na[i+1]), 3)
+            curr_macd_ndiff = abs(macd_histogram_na[i+1])
             macd_neg_diff_count_series[macd_neg_diff_count_index] = curr_macd_ndiff
             macd_neg_diff_count_index += 1
         else:
             if (curr_days_in_positive != 0):
                 curr_days_in_positive += 1
-                curr_macd_pdiff = round(macd_histogram_na[i+1], 3)
+                curr_macd_pdiff = macd_histogram_na[i+1]
                 macd_pos_diff_count_series[macd_pos_diff_count_index] = curr_macd_pdiff
                 macd_pos_diff_count_index += 1
             elif (curr_days_in_negative != 0):
                 curr_days_in_negative += 1
-                curr_macd_ndiff = round(abs(macd_histogram_na[i+1]), 3)
+                curr_macd_ndiff = abs(macd_histogram_na[i+1])
                 macd_neg_diff_count_series[macd_neg_diff_count_index] = curr_macd_ndiff
                 macd_neg_diff_count_index += 1
 

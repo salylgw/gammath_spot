@@ -30,6 +30,10 @@ import numpy as np
 
 WEEKLY_TRADING_DAYS = 5
 
+#Prices and line values closer than this (relative to price) are the same; the difference is only rounding noise.
+#Without it, whether a line that ends at the last price is below that price would be random
+PRICE_TOLERANCE = 1e-9
+
 #Get weekly low pivot indices (in chronological order). Pass negated prices for weekly highs.
 def get_weekly_low_indices(prices):
     i = (len(prices)-1)
@@ -87,7 +91,8 @@ def draw_correct_support_line(prices_arr, lp1_index, lp2_index):
 
     #Check all points in (lp1_index, last index] except lp2_index itself
     x = np.arange(lp1_index+1, len(prices_arr))
-    crossed = (prices_arr[lp1_index+1:] < ((support_line_slope*x) + support_line_c))
+    tolerance = (PRICE_TOLERANCE*abs(lp2))
+    crossed = (prices_arr[lp1_index+1:] < ((support_line_slope*x) + support_line_c - tolerance))
     crossed[lp2_index-lp1_index-1] = False
     if (crossed.any()):
         return lp2_index, lp2_index, 0, lp2
@@ -101,6 +106,7 @@ def draw_correct_support_line(prices_arr, lp1_index, lp2_index):
 def get_support_line(prices, prices_arr, refine_only_if_below):
     last_index = (len(prices)-1)
     lcp = prices[last_index]
+    tolerance = (PRICE_TOLERANCE*abs(lcp))
 
     #Get lows for each week
     low_indices = get_weekly_low_indices(prices)
@@ -132,7 +138,7 @@ def get_support_line(prices, prices_arr, refine_only_if_below):
         lp = ((support_line_slope*last_index) + support_line_c)
 
         #Check if this is a relevant line between lp1 to lp2
-        if (support_line_slope and (lcp > lp)):
+        if (support_line_slope and ((lcp - lp) > tolerance)):
             #Relevant line. Check if interim points are all above line points
             lp1_index, lp2_index, support_line_slope, support_line_c = draw_correct_support_line(prices_arr, lp1_index, lp2_index)
             lp2 = prices[lp2_index]
@@ -141,7 +147,7 @@ def get_support_line(prices, prices_arr, refine_only_if_below):
 
         diff_2p = (lcp - lp)
 
-        if (lcp > lp): #Valid line found
+        if ((lcp - lp) > tolerance): #Valid line found
             found_valid_line = True
             #Use lp1 to lp2 line (by default)
             start_point = lp1_index

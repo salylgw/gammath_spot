@@ -91,6 +91,13 @@ def get_price_signals(tsymbol, df):
             if (last_rising_days_count > max_rising_days_count):
                 max_rising_days_count = last_rising_days_count
         else:
+            #Flat day ends the streak (if any). Keep its count
+            if (last_falling_days_count > 0):
+                price_consec_falling_days_count_index += 1
+
+            if (last_rising_days_count > 0):
+                price_consec_rising_days_count_index += 1
+
             last_falling_days_count = 0
             last_rising_days_count = 0
 
@@ -105,19 +112,19 @@ def get_price_signals(tsymbol, df):
 
     try:
         #50-day average
-        fiftyDayAverage = df.Close[prices_len-1-50:].mean()
+        fiftyDayAverage = df.Close[prices_len-50:].mean()
     except:
         fiftyDayAverage = 0
 
     try:
         #200-day average
-        twoHundredDayAverage = df.Close[prices_len-1-200:].mean()
+        twoHundredDayAverage = df.Close[prices_len-200:].mean()
     except:
         twoHundredDayAverage = 0
 
     try:
         #52-week low
-        yearly_lowest_val = df.Low[prices_len-1-mtdpy:].min()
+        yearly_lowest_val = df.Low[prices_len-mtdpy:].min()
     except:
         yearly_lowest_val = 0
 
@@ -125,7 +132,7 @@ def get_price_signals(tsymbol, df):
 
     try:
         #52-week high
-        yearly_highest_val = df.High[prices_len-1-mtdpy:].max()
+        yearly_highest_val = df.High[prices_len-mtdpy:].max()
     except:
         yearly_highest_val = 0
 

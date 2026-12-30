@@ -65,7 +65,11 @@ DEFAULT_FG_MARKET = gdp.DEFAULT_FG_MARKET
 #  2: CECS uses S&P500 fear gauge as of each date (instead of the latest fear gauge for all dates)
 #  3: MFI of each day uses money flows of last 14 days up to that day (instead of 13 days and the next day)
 #     and MFI is undefined (instead of 0) before that and neutral (instead of 100) if there are no money flows
-GSCORES_VERSION = 3
+#  4: Corrected indicators: RSI (first averages, flat or only rising prices), Bollinger bands (population standard deviation),
+#     MACD (full EMA periods, no rounding of differences), MFI (days with equal typical price),
+#     Price (exact 50/200-day and 52-week ranges, streaks ended by a flat day) and
+#     LSR (line through the last price no longer depends on rounding noise)
+GSCORES_VERSION = 4
 
 #Max relative difference treated as noise between two fetches of the same data
 #(Yahoo Finance re-computed adjusted prices differ by up to ~2e-6; smallest dividend adjustments are ~5e-5)

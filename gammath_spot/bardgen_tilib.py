@@ -11,19 +11,19 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-#The source code in file is generated using Bard
+#The source code in file is generated using Bard and Claude
 #I've (Salyl Bhagwat) only made minor modifications (for compatibility and to make it work with Gammath SPOT)
 #Please note that is experimental, barely tested and work-in-progress.
 
 import pandas as pd
 
 def compute_macd(prices, slow=26, fast=12, signal=9):
-    ema12 = prices.ewm(span=fast, min_periods=fast-1).mean()
-    ema26 = prices.ewm(span=slow, min_periods=slow-1).mean()
+    ema12 = prices.ewm(span=fast, min_periods=fast).mean()
+    ema26 = prices.ewm(span=slow, min_periods=slow).mean()
 
     macd = ema12 - ema26
 
-    signal_line = macd.ewm(span=signal, min_periods=signal-1).mean()
+    signal_line = macd.ewm(span=signal, min_periods=signal).mean()
     macd_hist = macd - signal_line
 
     return macd, signal_line, macd_hist
