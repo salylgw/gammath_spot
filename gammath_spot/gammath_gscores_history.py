@@ -139,9 +139,6 @@ class GSH:
             else:
                 missing_gscores_count = mtd5y
 
-            #Use a different df starting index 0
-            df1 = pd.DataFrame(columns=df.columns, index=range(mtd5y))
-
             #Get the columns for micro-gScores
             interim_df_gscores = pd.DataFrame(columns=gut.get_sh_gscores_df_columns(), index=range(missing_gscores_count))
 
@@ -150,7 +147,8 @@ class GSH:
 
             #Brute force (initial experiment; optimize later) for now to run through entire history
             for i in range(missing_gscores_count):
-                df1.iloc[0:mtd5y] = df.iloc[initial_start_index+i:initial_end_index+i]
+                #Use a different df starting index 0 (new df for each window keeps the numeric dtypes; copying into a preallocated empty df makes all columns object dtype, which is slower)
+                df1 = df.iloc[initial_start_index+i:initial_end_index+i].reset_index(drop=True)
                 interim_df_gscores.iloc[i], signals = gsa_instance.do_stock_history_analysis(tsymbol, path, df1, need_signals_info=False)
 
             if (gscores_history_exists):
