@@ -28,8 +28,22 @@ try:
     from gammath_spot.cgptgen_tilib import compute_rsi
 except:
     from cgptgen_tilib import compute_rsi
+
+def get_day_counts(at_level):
+    #Returns lengths of all streaks of consecutive days at the level and length of the current streak (0 if not at the level)
+    if (not at_level[-1]):
+        #Statistics are only needed for the current streak
+        return None, 0
+
+    padded = np.concatenate(([False], at_level, [False]))
+    #Streaks start and end where the value changes
+    changes = np.flatnonzero(padded[1:] != padded[:-1])
+    day_counts = pd.Series(changes[1::2] - changes[::2], dtype=float)
+    return day_counts, day_counts.iloc[-1]
+
 #Micro gScore for RSI indicator
-def get_rsi_signals(tsymbol, df, path):
+def get_rsi_signals(tsymbol, df, path, rsi=None):
+    #rsi: precomputed RSI of df (see TIHistory in cgptgen_tilib); computed here when not provided
 
 #    RSI_TIME_PERIOD = 14
     RSI_OVERSOLD_LEVEL = 30
@@ -42,7 +56,8 @@ def get_rsi_signals(tsymbol, df, path):
 
     try:
 #        rsi = RSI(df.Close, timeperiod=RSI_TIME_PERIOD)
-        rsi = compute_rsi(df.Close)
+        if (rsi is None):
+            rsi = compute_rsi(df.Close)
     except:
         raise RuntimeError('RSI call failed')
 
@@ -84,40 +99,10 @@ def get_rsi_signals(tsymbol, df, path):
     else:
         rsi_lvl = 'normal'
 
-    curr_oversold_count = 0
-    curr_overbought_count = 0
-
-    avg_oversold_days = 0
-
-    rsi_os_count_series = np.full(rsi_len, np.nan)
-    rsi_os_count_index = 0
-
-    rsi_ob_count_series = np.full(rsi_len, np.nan)
-    rsi_ob_count_index = 0
-
     #Get oversold and overbought number of days stats
-    #Numpy arrays for fast element access in the loop
     rsi_na = rsi.to_numpy()
-    for i in range(rsi_len):
-        if (rsi_na[i] <= RSI_OVERSOLD_LEVEL):
-            curr_oversold_count += 1
-            rsi_os_count_series[rsi_os_count_index] = curr_oversold_count
-
-        if (rsi_na[i] >= RSI_OVERBOUGHT_LEVEL):
-            curr_overbought_count += 1
-            rsi_ob_count_series[rsi_ob_count_index] = curr_overbought_count
-
-        if ((rsi_na[i] > RSI_OVERSOLD_LEVEL) and (curr_oversold_count > 0)):
-            rsi_os_count_index += 1
-            curr_oversold_count = 0
-
-        if ((rsi_na[i] < RSI_OVERBOUGHT_LEVEL) and (curr_overbought_count > 0)):
-            rsi_ob_count_index += 1
-            curr_overbought_count = 0
-
-
-    rsi_os_count_series = pd.Series(rsi_os_count_series).dropna()
-    rsi_ob_count_series = pd.Series(rsi_ob_count_series).dropna()
+    rsi_os_count_series, curr_oversold_count = get_day_counts(rsi_na <= RSI_OVERSOLD_LEVEL)
+    rsi_ob_count_series, curr_overbought_count = get_day_counts(rsi_na >= RSI_OVERBOUGHT_LEVEL)
 
     if (curr_oversold_count > 0):
         #Get percentile values for oversold days count

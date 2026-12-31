@@ -28,7 +28,8 @@ try:
 except:
     from cgptgen_tilib import compute_mfi
 
-def get_mfi_signals(tsymbol, df, path):
+def get_mfi_signals(tsymbol, df, path, mfi=None):
+    #mfi: precomputed MFI of df (see TIHistory in cgptgen_tilib); computed here when not provided
 
 #    MFI_TIME_PERIOD = 14
     MFI_OVERSOLD_LEVEL = 20
@@ -55,7 +56,8 @@ def get_mfi_signals(tsymbol, df, path):
 
     try:
 #        mfi = MFI(df.High, df.Low, df.Close, df.Volume, timeperiod=MFI_TIME_PERIOD)
-        mfi = compute_mfi(df.High, df.Low, df.Close, df.Volume)
+        if (mfi is None):
+            mfi = compute_mfi(df.High, df.Low, df.Close, df.Volume)
         mfi_len = len(mfi)
         #Get mean for reference point
         mfi_mean = mfi.mean()

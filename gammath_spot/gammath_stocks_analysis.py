@@ -47,6 +47,7 @@ try:
     from gammath_spot import gammath_utils as gut
     from gammath_spot import gammath_data_provider as gdp
     from gammath_spot import gammath_get_stocks_sentiments as gssn
+    from gammath_spot.cgptgen_tilib import TIHistory
 #    from gammath_spot import gammath_news_sentiment as gns
 except:
     import gammath_price_signals as gps
@@ -75,6 +76,7 @@ except:
     import gammath_utils as gut
     import gammath_data_provider as gdp
     import gammath_get_stocks_sentiments as gssn
+    from cgptgen_tilib import TIHistory
 #    import gammath_news_sentiment as gns
 try:
     from gammath_spot import gammath_market_time as gmt
@@ -84,7 +86,10 @@ except:
 import sys
 
 class GSA:
-    def do_stock_history_analysis(self, tsymbol, path, df, need_signals_info=True, generate_charts=False, lt_df=None):
+    def do_stock_history_analysis(self, tsymbol, path, df, need_signals_info=True, generate_charts=False, lt_df=None, indicators=None):
+        #indicators: precomputed RSI, MFI and Bollinger bands of df (see TIHistory in cgptgen_tilib)
+        if (indicators is None):
+            indicators = {}
 
         overall_sh_gscore = 0
         sh_signals = ''
@@ -112,7 +117,7 @@ class GSA:
             rsi_final_score = 0
 
             #Relative Strength Index signals
-            rsi_df, rsi_gscore, rsi_max_score, rsi_signals = grs.get_rsi_signals(tsymbol, df, path)
+            rsi_df, rsi_gscore, rsi_max_score, rsi_signals = grs.get_rsi_signals(tsymbol, df, path, indicators.get('rsi'))
             rsi_final_score = round((rsi_gscore/rsi_max_score), 3)
             overall_sh_gscore += rsi_final_score
         except RuntimeError:
@@ -129,7 +134,7 @@ class GSA:
             mfi_final_score = 0
 
             #MFI signals
-            mfi_df, mfi_gscore, mfi_max_score, mfi_signals = gms.get_mfi_signals(tsymbol, df, path)
+            mfi_df, mfi_gscore, mfi_max_score, mfi_signals = gms.get_mfi_signals(tsymbol, df, path, indicators.get('mfi'))
             mfi_final_score = round((mfi_gscore/mfi_max_score), 3)
             overall_sh_gscore += mfi_final_score
         except RuntimeError:
@@ -163,7 +168,7 @@ class GSA:
             bb_final_score = 0
 
             #Bollinger bands signals
-            bb_df, bb_gscore, bb_max_score, bb_signals = gbbs.get_bollinger_bands_signals(tsymbol, df, path)
+            bb_df, bb_gscore, bb_max_score, bb_signals = gbbs.get_bollinger_bands_signals(tsymbol, df, path, indicators.get('bbands'))
             bb_final_score = round((bb_gscore/bb_max_score), 3)
             overall_sh_gscore += bb_final_score
         except RuntimeError:
@@ -539,7 +544,10 @@ class GSA:
 
         try:
             #Full price history (not limited to 5Y) for long term probability signals
-            sh_gScore_df, sh_signals = self.do_stock_history_analysis(tsymbol, path, df, True, generate_charts, df_orig)
+            #RSI, MFI and Bollinger bands also start from the first saved day (same as the historian)
+            ti_history = TIHistory()
+            ti_history.append(df_orig)
+            sh_gScore_df, sh_signals = self.do_stock_history_analysis(tsymbol, path, df, True, generate_charts, df_orig, ti_history.get_window_indicators(start_index, end_index))
         except:
             print('\nERROR: while computing stock history specific gscore for ', tsymbol, ': ', sys.exc_info()[0])
 

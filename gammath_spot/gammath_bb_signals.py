@@ -28,14 +28,18 @@ try:
 except:
     from cgptgen_tilib import compute_bollinger_bands as bb
 
-def get_bollinger_bands_signals(tsymbol, df, path):
+def get_bollinger_bands_signals(tsymbol, df, path, bbands=None):
+    #bbands: precomputed (upper, middle, lower) bands of df (see TIHistory in cgptgen_tilib); computed here when not provided
 
     BBANDS_TIME_PERIOD = 14
 
     try:
         #Get bollinger bands values
 #        ub, mb, lb = BBANDS(df.Close, timeperiod=BBANDS_TIME_PERIOD, nbdevup=2, nbdevdn=2, matype=0)
-        ub, mb, lb = bb(df.Close)
+        if (bbands is None):
+            ub, mb, lb = bb(df.Close)
+        else:
+            ub, mb, lb = bbands
     except:
         raise RuntimeError('Bollinger Band Call Failed')
 

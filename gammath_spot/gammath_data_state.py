@@ -69,7 +69,8 @@ DEFAULT_FG_MARKET = gdp.DEFAULT_FG_MARKET
 #     MACD (full EMA periods, no rounding of differences), MFI (days with equal typical price),
 #     Price (exact 50/200-day and 52-week ranges, streaks ended by a flat day) and
 #     LSR (line through the last price no longer depends on rounding noise)
-GSCORES_VERSION = 4
+#  5: RSI and MFI are computed from the first day of saved history (instead of restarting at the first day of each 5Y window)
+GSCORES_VERSION = 5
 
 #Max relative difference treated as noise between two fetches of the same data
 #(Yahoo Finance re-computed adjusted prices differ by up to ~2e-6; smallest dividend adjustments are ~5e-5)

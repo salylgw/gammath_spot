@@ -16,32 +16,86 @@
 
 #The reason for this file. Many users have expressed problem installing talib.
 #Installing from conda-forge channel resolves it but there have been some users who don't prefer that way.
+
 import pandas as pd
 import numpy as np
 
 #Relative difference of typical prices that is only rounding noise of (high+low+close)/3
 TYPICAL_PRICE_NOISE = 1e-12
 
-def compute_bollinger_bands(prices, window=14, num_std=2):
-    rolling_mean = prices.rolling(window=window).mean()
-    #Bollinger bands are defined with population (not sample) standard deviation
-    rolling_std = prices.rolling(window=window).std(ddof=0)
+#All functions below can be used in two ways:
+#  - One-time: pass entire history without state
+#  - Stateful: use return_state=True to also get the state (last returned value) for the next call and
+#    pass it as state along with only the new days (e.g. next day in backtesting)
+#Values are exactly the same irrespective of how the history is divided between calls.
 
-    upper_band = rolling_mean + num_std * rolling_std
-    lower_band = rolling_mean - num_std * rolling_std
+def _get_index(prices):
+    return prices.index if isinstance(prices, pd.Series) else None
 
-    return upper_band, rolling_mean, lower_band
+def _get_tail(values, count):
+    #Copy so that the state doesn't keep entire history in memory
+    return values[max(len(values) - count, 0):].copy()
+
+def compute_bollinger_bands(prices, window=14, num_std=2, state=None, return_state=False):
+    #Returns upper band, middle band, lower band (and next state if return_state)
+    index = _get_index(prices)
+    new_prices = np.asarray(prices, dtype=float)
+    new_len = len(new_prices)
+
+    all_prices = new_prices if (state is None) else np.concatenate((state['prices_tail'], new_prices))
+
+    #Bands are undefined until there are window prices
+    mean = np.full(len(all_prices), np.nan)
+    std = np.full(len(all_prices), np.nan)
+    num_windows = len(all_prices) - window + 1
+
+    if (num_windows > 0):
+        #Each window is summed separately (no running sums) so there is no accumulated rounding error.
+        #Differences from the first price of the window make the bands of flat prices exact.
+        first_prices = all_prices[:num_windows]
+        diff_sum = np.zeros(num_windows)
+        for k in range(window):
+            diff_sum += all_prices[k:k+num_windows] - first_prices
+        window_mean = first_prices + diff_sum / window
+
+        #Bollinger bands are defined with population (not sample) standard deviation
+        sq_sum = np.zeros(num_windows)
+        for k in range(window):
+            sq_sum += (all_prices[k:k+num_windows] - window_mean) ** 2
+
+        mean[window-1:] = window_mean
+        std[window-1:] = np.sqrt(sq_sum / window)
+
+    #Only new days
+    start = len(all_prices) - new_len
+    mean = pd.Series(mean[start:], index=index)
+    std = pd.Series(std[start:], index=index)
+
+    upper_band = mean + num_std * std
+    lower_band = mean - num_std * std
+
+    if return_state:
+        return upper_band, mean, lower_band, {'prices_tail': _get_tail(all_prices, window - 1)}
+
+    return upper_band, mean, lower_band
 
 
-def compute_rsi(prices, window=14):
+def compute_rsi(prices, window=14, state=None, return_state=False):
+    #Returns RSI (and next state if return_state)
+    index = _get_index(prices)
     #Always float (output of the dtype of integer prices would truncate RSI)
     prices = np.asarray(prices, dtype=float)
     prices_len = len(prices)
 
     #RSI is undefined until there are window price changes
     rsi = np.full(prices_len, np.nan)
-    if (prices_len <= window):
-        return pd.Series(rsi)
+
+    if (state is None):
+        state = {'last_price': None, 'seed_deltas': np.array([], dtype=float), 'avg_up': None, 'avg_down': None}
+
+    if (prices_len == 0):
+        rsi = pd.Series(rsi, index=index)
+        return (rsi, state) if return_state else rsi
 
     def get_rsi_val(up, down):
         if ((up + down) == 0):
@@ -49,17 +103,33 @@ def compute_rsi(prices, window=14):
             return 50.0
         return (100.0 * up) / (up + down)
 
-    #deltas[i-1] is the price change of day i
-    deltas = np.diff(prices)
+    #The very first day has no price change
+    if (state['last_price'] is None):
+        deltas = np.diff(prices)
+    else:
+        deltas = np.diff(prices, prepend=state['last_price'])
 
-    #First averages are simple averages of the first window changes
-    seed = deltas[:window]
-    up = seed[seed > 0].sum() / window
-    down = -seed[seed < 0].sum() / window
-    rsi[window] = get_rsi_val(up, down)
+    #deltas[i-first_day] is the price change of day i
+    first_day = prices_len - len(deltas)
+    up = state['avg_up']
+    down = state['avg_down']
+    seed_deltas = state['seed_deltas']
 
-    for i in range(window+1, prices_len):
-        delta = deltas[i - 1]
+    if (up is None):
+        missing_deltas = window - len(seed_deltas)
+        seed_deltas = np.concatenate((seed_deltas, deltas[:missing_deltas]))
+        deltas = deltas[missing_deltas:]
+        first_day += missing_deltas
+
+        if (len(seed_deltas) == window):
+            #First averages are simple averages of the first window changes
+            up = float(seed_deltas[seed_deltas > 0].sum() / window)
+            down = float(-seed_deltas[seed_deltas < 0].sum() / window)
+            rsi[first_day-1] = get_rsi_val(up, down)
+            seed_deltas = np.array([], dtype=float)
+
+    #Python floats are faster than numpy scalars in the loop (there are no deltas left if averages aren't available yet)
+    for i, delta in enumerate(deltas.tolist(), start=first_day):
         if delta > 0:
             upval = delta
             downval = 0.0
@@ -71,52 +141,96 @@ def compute_rsi(prices, window=14):
         down = (down * (window - 1) + downval) / window
         rsi[i] = get_rsi_val(up, down)
 
-    #Return in pandas series
-    return pd.Series(rsi)
+    next_state = {'last_price': float(prices[-1]), 'seed_deltas': seed_deltas, 'avg_up': up, 'avg_down': down}
 
-def compute_mfi(high_prices, low_prices, close_prices, volumes, period=14):
+    rsi = pd.Series(rsi, index=index)
+    return (rsi, next_state) if return_state else rsi
+
+
+def compute_mfi(high_prices, low_prices, close_prices, volumes, period=14, state=None, return_state=False):
+    #Returns MFI (and next state if return_state)
     assert len(high_prices) == len(low_prices) == len(close_prices) == len(volumes), "Input lists must have the same length"
 
-    typical_prices = [(high + low + close) / 3 for high, low, close in zip(high_prices, low_prices, close_prices)]
-    raw_money_flows = [typical_price * volume for typical_price, volume in zip(typical_prices, volumes)]
-
+    index = _get_index(close_prices)
+    typical_prices = (np.asarray(high_prices, dtype=float) + np.asarray(low_prices, dtype=float) + np.asarray(close_prices, dtype=float)) / 3
+    raw_money_flows = typical_prices * np.asarray(volumes, dtype=float)
     prices_len = len(typical_prices)
-    positive_money_flows = []
-    negative_money_flows = []
-
-    for i in range(1, prices_len):
-        change = typical_prices[i] - typical_prices[i - 1]
-        noise = TYPICAL_PRICE_NOISE * abs(typical_prices[i])
-        if change > noise:
-            positive_money_flows.append(raw_money_flows[i])
-            negative_money_flows.append(0)
-        elif change < -noise:
-            positive_money_flows.append(0)
-            negative_money_flows.append(raw_money_flows[i])
-        else:
-            positive_money_flows.append(0)
-            negative_money_flows.append(0)
 
     #MFI is undefined until there are money flows of period days (0 would mean extremely oversold)
-    mfi_values = np.full(prices_len, np.nan)
+    mfi = np.full(prices_len, np.nan)
 
-    #Money flows start at the second day, so money_flows[i - period : i] are of the period days ending at day i
-    for i in range(period, prices_len):
-        positive_money_flow_sum = sum(positive_money_flows[i - period : i])
-        negative_money_flow_sum = sum(negative_money_flows[i - period : i])
+    if (state is None):
+        no_flows = np.array([], dtype=float)
+        state = {'last_typical_price': None, 'positive_flows_tail': no_flows, 'negative_flows_tail': no_flows}
 
-        if positive_money_flow_sum == 0 and negative_money_flow_sum == 0:
-            #Flat prices or no volume: neutral
-            mfi = 50
-        elif negative_money_flow_sum == 0:
-            mfi = 100
-        else:
-            money_flow_ratio = positive_money_flow_sum / negative_money_flow_sum
-            mfi = 100 - (100 / (1 + money_flow_ratio))
+    if (prices_len == 0):
+        mfi = pd.Series(mfi, index=index)
+        return (mfi, state) if return_state else mfi
 
-        mfi_values[i] = mfi
+    #The very first day has no money flow (no price change)
+    if (state['last_typical_price'] is None):
+        changes = np.diff(typical_prices)
+    else:
+        changes = np.diff(typical_prices, prepend=state['last_typical_price'])
 
-    #Return in pandas series
-    mfi = pd.Series(mfi_values)
+    first_day = prices_len - len(changes)
+    noise = TYPICAL_PRICE_NOISE * np.abs(typical_prices[first_day:])
+    flows = raw_money_flows[first_day:]
+    positive_flows = np.concatenate((state['positive_flows_tail'], np.where(changes > noise, flows, 0.0)))
+    negative_flows = np.concatenate((state['negative_flows_tail'], np.where(changes < -noise, flows, 0.0)))
 
-    return mfi
+    num_windows = len(positive_flows) - period + 1
+    if (num_windows > 0):
+        #Money flows of the period days ending at each day
+        positive_sum = np.zeros(num_windows)
+        negative_sum = np.zeros(num_windows)
+        for k in range(period):
+            positive_sum += positive_flows[k:k+num_windows]
+            negative_sum += negative_flows[k:k+num_windows]
+
+        with np.errstate(divide='ignore', invalid='ignore'):
+            values = 100 - (100 / (1 + positive_sum / negative_sum))
+
+        values[negative_sum == 0] = 100
+        #Flat prices or no volume: neutral
+        values[(positive_sum == 0) & (negative_sum == 0)] = 50
+        #Tail has less than period days so all of these are for new days
+        mfi[prices_len-num_windows:] = values
+
+    next_state = {'last_typical_price': float(typical_prices[-1]),
+                  'positive_flows_tail': _get_tail(positive_flows, period - 1),
+                  'negative_flows_tail': _get_tail(negative_flows, period - 1)}
+
+    mfi = pd.Series(mfi, index=index)
+    return (mfi, next_state) if return_state else mfi
+
+
+class TIHistory:
+    """
+    RSI, MFI and Bollinger bands of a growing price history. Values of each day are computed only once (when appended)
+    and shared by all history windows that include that day.
+    RSI depends on where the history starts, so always start with the first day of the saved history. Otherwise,
+    gScores of the same day will not be the same in analyzer, historian and incremental historian runs.
+    """
+
+    def __init__(self):
+        self.rsi_state = None
+        self.mfi_state = None
+        self.bb_state = None
+        no_values = np.array([], dtype=float)
+        self.values = {'rsi': no_values, 'mfi': no_values, 'ub': no_values, 'mb': no_values, 'lb': no_values}
+
+    def append(self, df):
+        #df: days following the ones already appended
+        new_values = {}
+        new_values['rsi'], self.rsi_state = compute_rsi(df.Close, state=self.rsi_state, return_state=True)
+        new_values['mfi'], self.mfi_state = compute_mfi(df.High, df.Low, df.Close, df.Volume, state=self.mfi_state, return_state=True)
+        new_values['ub'], new_values['mb'], new_values['lb'], self.bb_state = compute_bollinger_bands(df.Close, state=self.bb_state, return_state=True)
+
+        for name, values in new_values.items():
+            self.values[name] = np.concatenate((self.values[name], values.to_numpy()))
+
+    def get_window_indicators(self, start_index, end_index):
+        #Indicators (0-indexed) of days start_index to end_index-1. Pass these to GSA.do_stock_history_analysis()
+        rsi, mfi, ub, mb, lb = (pd.Series(values[start_index:end_index]) for values in self.values.values())
+        return {'rsi': rsi, 'mfi': mfi, 'bbands': (ub, mb, lb)}
