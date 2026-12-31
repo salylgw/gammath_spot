@@ -27,7 +27,8 @@ try:
 except:
     from bardgen_tilib import compute_macd
 
-def get_macd_signals(tsymbol, df, path):
+def get_macd_signals(tsymbol, df, path, macd_lines=None):
+    #macd_lines: precomputed (MACD, signal, histogram) of df (see TIHistory in cgptgen_tilib); computed here when not provided
 
     MACD_FAST_PERIOD = 12
     MACD_SLOW_PERIOD = 26
@@ -40,7 +41,7 @@ def get_macd_signals(tsymbol, df, path):
 
     try:
 #        macd, macd_signal, macd_histogram = MACD(df.Close, MACD_FAST_PERIOD, MACD_SLOW_PERIOD, MACD_SIGNAL_PERIOD)
-        macd, macd_signal, macd_histogram = compute_macd(df.Close)
+        macd, macd_signal, macd_histogram = compute_macd(df.Close) if (macd_lines is None) else macd_lines
     except:
         raise RuntimeError('MACD data generation failed')
 

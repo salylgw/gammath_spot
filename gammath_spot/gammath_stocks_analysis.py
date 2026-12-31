@@ -87,7 +87,7 @@ import sys
 
 class GSA:
     def do_stock_history_analysis(self, tsymbol, path, df, need_signals_info=True, generate_charts=False, lt_df=None, indicators=None):
-        #indicators: precomputed RSI, MFI and Bollinger bands of df (see TIHistory in cgptgen_tilib)
+        #indicators: precomputed RSI, MFI, Bollinger bands, MACD and slow stochastic of df (see TIHistory in cgptgen_tilib)
         if (indicators is None):
             indicators = {}
 
@@ -151,7 +151,7 @@ class GSA:
             stoch_final_score = 0
 
             #Stochastic slow signals
-            stoch_df, stoch_gscore, stoch_max_score, stoch_slow_signals = gss.get_stochastics_slow_signals(tsymbol, df)
+            stoch_df, stoch_gscore, stoch_max_score, stoch_slow_signals = gss.get_stochastics_slow_signals(tsymbol, df, indicators.get('stoch'))
             stoch_final_score = round((stoch_gscore/stoch_max_score), 3)
             overall_sh_gscore += stoch_final_score
         except RuntimeError:
@@ -185,7 +185,7 @@ class GSA:
             macd_final_score = 0
 
             #MACD signals
-            macd_df, macd_gscore, macd_max_score, macd_signals = gmacd.get_macd_signals(tsymbol, df, path)
+            macd_df, macd_gscore, macd_max_score, macd_signals = gmacd.get_macd_signals(tsymbol, df, path, indicators.get('macd'))
             macd_final_score = round((macd_gscore/macd_max_score), 3)
             overall_sh_gscore += macd_final_score
         except RuntimeError:
@@ -544,7 +544,7 @@ class GSA:
 
         try:
             #Full price history (not limited to 5Y) for long term probability signals
-            #RSI, MFI and Bollinger bands also start from the first saved day (same as the historian)
+            #Precomputed indicators (see TIHistory) also start from the first saved day (same as the historian)
             ti_history = TIHistory()
             ti_history.append(df_orig)
             sh_gScore_df, sh_signals = self.do_stock_history_analysis(tsymbol, path, df, True, generate_charts, df_orig, ti_history.get_window_indicators(start_index, end_index))

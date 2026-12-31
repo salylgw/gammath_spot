@@ -147,7 +147,7 @@ class GSH:
             #Create a GSA instance
             gsa_instance = gsa.GSA()
 
-            #Compute RSI, MFI and Bollinger bands of each day once (instead of recomputing these for each window)
+            #Compute RSI, MFI, Bollinger bands, MACD and slow stochastic of each day once (instead of recomputing these for each window)
             ti_history = TIHistory()
             ti_history.append(df)
 

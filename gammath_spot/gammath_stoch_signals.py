@@ -26,7 +26,8 @@ try:
 except:
     from bardgen_tilib import compute_stochastic_slow
 
-def get_stochastics_slow_signals(tsymbol, df):
+def get_stochastics_slow_signals(tsymbol, df, stoch=None):
+    #stoch: precomputed (slow K, slow D) of df (see TIHistory in cgptgen_tilib); computed here when not provided
 
 #    STOCH_FAST_PERIOD = 14
 #    STOCH_SLOW_PERIOD = 3
@@ -41,7 +42,7 @@ def get_stochastics_slow_signals(tsymbol, df):
 
     try:
 #        slowk, slowd = STOCH(df.High, df.Low, df.Close, fastk_period=STOCH_FAST_PERIOD, slowk_period=STOCH_SLOW_PERIOD, slowk_matype=0, slowd_period=STOCH_SLOW_PERIOD, slowd_matype=0)
-        slowk, slowd = compute_stochastic_slow(df.High, df.Low, df.Close)
+        slowk, slowd = compute_stochastic_slow(df.High, df.Low, df.Close) if (stoch is None) else stoch
     except:
         raise RuntimeError('Stochastics data generation failed')
 
