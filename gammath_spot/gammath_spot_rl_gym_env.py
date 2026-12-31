@@ -23,6 +23,14 @@ import json
 import os
 import sys
 import time
+
+#Gammath utils shuld be before numpy, pandas and tensorflow since it limits numerical libraries to one thread per process
+try:
+    from gammath_spot import gammath_utils as gut
+except:
+    import gammath_utils as gut
+
+
 import pandas as pd
 import numpy as np
 
@@ -31,6 +39,7 @@ try:
     import gymnasium as gym
     from gymnasium import spaces
     from gymnasium.envs.registration import register, registry
+
     #Tensorflow shows default messages depending on GPU that may not exist on the system
     #Need to disable those logs
     os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
@@ -43,10 +52,6 @@ try:
 except ImportError as e:
     raise ImportError(f'The trading simulator is optional and has missing dependencies ({e.name}). '
                       'Install them with: pip install "gammath-spot[simulator]"') from e
-try:
-    from gammath_spot import gammath_utils as gut
-except:
-    import gammath_utils as gut
 
 #This is experimental and not for use yet. A larger history is needed to make it at par with backtesting
 #Also, lot more testing is required
@@ -67,10 +72,13 @@ GAMMA_HORIZON_DAYS = 63
 GAMMA = 1 - (1/GAMMA_HORIZON_DAYS)   #~0.984
 
 #Bump this when observation features, rules or network architecture change so saved models get retrained
-RL_MODEL_VERSION = 1
+RL_MODEL_VERSION = 2
 
 #Trading profiles (similar to backtesting except the term because there isn't enough data to manage long term)
 trading_profiles = ('medium_risk', 'high_risk')
+
+#Micro gScores columns that aren't used as features. Probability is informational only
+NON_FEATURE_COLUMNS = ['Date', 'Close', 'TPC5Y', 'Probability']
 
 #Selling is allowed only at a profit, so a position may still be open at the end of a run
 INCOMPLETE_NOTE = 'Sell not completed: no profitable sell signal by end of period (news/business conditions may not have allowed completion)'
@@ -208,10 +216,14 @@ class SPOT_environment(gym.Env):
         info = {'valid_actions': self._last_valid_actions}
         return obs, info
 
-    def take_obs_step(self):
+    def get_observation(self, idx):
         #New observation from pre-allocated float32 matrix (avoids DataFrame.iloc and np.append per step)
-        obs = self.obs_matrix[self.random_start_index + self.curr_step].copy()
+        obs = self.obs_matrix[idx].copy()
         obs[-1] = 1.0 if (self.start_buy_index >= 0) else 0.0
+        return obs
+
+    def take_obs_step(self):
+        obs = self.get_observation(self.random_start_index + self.curr_step)
         self.curr_step += 1
         done = (self.curr_step > (self.steps - 1))
         return obs, done
@@ -310,6 +322,41 @@ class SPOT_environment(gym.Env):
         #so that learning keeps bootstrapping value beyond the last step
         return obs, reward, False, done, info
 
+    def find_next_decision(self, idx, last_idx):
+        #First day from idx to last_idx on which a buy or sell is allowed for the current position (which only changes on
+        #such days), and its valid actions. Returns last_idx if there is none: Hold is the only choice until then
+        has_position = (self.start_buy_index >= 0)
+        avg_price = (self.pos_cost/self.pos_qty) if has_position else 0.0
+        for day in self.signal_days[np.searchsorted(self.signal_days, idx):]:
+            if (day > last_idx):
+                break
+            price = self.prices[day]
+            buy_valid = bool(self.buy_signal[day] and (self.remaining_cash >= price) and ((not has_position) or (price <= avg_price)))
+            sell_valid = bool(has_position and self.sell_signal[day] and (self.pos_cost < (self.pos_qty*price)))
+            if (buy_valid or sell_valid):
+                return int(day), np.array([buy_valid, True, sell_valid], dtype=bool)
+
+        return last_idx, np.array([False, True, False], dtype=bool)
+
+    def get_discounted_reward(self, start_idx, end_idx):
+        #Discounted sum of the daily rewards for holding the current position from start_idx to end_idx
+        if (self.start_buy_index < 0):
+            return 0.0
+
+        discounted_change = ((self.discounted_changes[end_idx] - self.discounted_changes[start_idx])/(GAMMA**start_idx))
+        return (self.pos_qty*discounted_change*100)/self.max_cash/10
+
+    def move_to_day(self, idx):
+        #Go directly to a later day of the episode. Only for days between which Hold is the only valid action
+        trade_step = (self.random_start_index + self.curr_step - 1)
+        #Same as what step() does on each of the days
+        if (not self.buy_cycle[trade_step:idx].all()):
+            self.buy_block_num = 1
+        self.curr_step = (idx - self.random_start_index)
+        obs, done = self.take_obs_step()
+        self._last_valid_actions = self.get_valid_actions()
+        return obs, done
+
     def render(self):
         #action not required
         pass
@@ -332,8 +379,7 @@ class SPOT_environment(gym.Env):
             raise SPOTDataError(f'Micro and weighted gScores history lengths differ for {tsymbol}. Please rerun gScore historian tool')
 
         #Filter out parts not needed for RL
-        #Probability is informational only (not used as a feature)
-        self.SPOT_vals = df.drop(['Date', 'Close', 'TPC5Y', 'Probability'], axis=1, errors='ignore')
+        self.SPOT_vals = df.drop(NON_FEATURE_COLUMNS, axis=1, errors='ignore')
         self.feature_cols = list(self.SPOT_vals.columns)
         vals_np = self.SPOT_vals.to_numpy(dtype=np.float32, copy=True)
         self.num_rows = len(vals_np)
@@ -345,6 +391,10 @@ class SPOT_environment(gym.Env):
 
         #Price history corresponding to steps
         self.prices = np.asarray(df.Close, dtype=float)
+        #Days on which the rules may allow something other than Hold
+        self.signal_days = np.flatnonzero(self.buy_signal | self.sell_signal)
+        #Running total of discounted daily price changes (see get_discounted_reward)
+        self.discounted_changes = np.append(0.0, np.cumsum(np.diff(self.prices)*(GAMMA**np.arange(self.num_rows - 1))))
         #Get the dates for testing
         self.Dates = np.asarray(df.Date)
         #Need min/max for gymnasium
@@ -422,11 +472,13 @@ class SPOT_agent():
         self.max_actions = len(actions)
         self.action_types = actions
         self.bought = False
-        self.batch_size = 1024
+        self.batch_size = 256
         self.obs_dim = obs_dim
         self.steps = 0
+        #Steps are decisions (days on which a buy or sell is allowed). At each interval the learner network is trained on
+        #several batches in a single TensorFlow call (separate calls cost more than the training itself), then copied to the target network
         self.target_networks_update_interval_steps = 128
-        self.train_interval_steps = 4
+        self.train_batches_per_update = 32
 
         if (q_network is not None):
             #Already trained network (inference only): no replay buffer, target network or optimizer needed
@@ -446,15 +498,16 @@ class SPOT_agent():
         self._sync_numpy_rollout_weights()
         self.optimizer = Adam(learning_rate=0.001)
         self.loss_fn = tf.keras.losses.Huber()
-        self._compiled_train_step = tf.function(
-            self._train_step,
+        batches_shape = (self.train_batches_per_update, self.batch_size)
+        self._compiled_train_steps = tf.function(
+            self._train_steps,
             input_signature=[
-                tf.TensorSpec(shape=(self.batch_size, obs_dim[0]), dtype=tf.float32),
-                tf.TensorSpec(shape=(self.batch_size,), dtype=tf.int32),
-                tf.TensorSpec(shape=(self.batch_size,), dtype=tf.float32),
-                tf.TensorSpec(shape=(self.batch_size, obs_dim[0]), dtype=tf.float32),
-                tf.TensorSpec(shape=(self.batch_size,), dtype=tf.float32),
-                tf.TensorSpec(shape=(self.batch_size, self.max_actions), dtype=tf.bool),
+                tf.TensorSpec(shape=(*batches_shape, obs_dim[0]), dtype=tf.float32),
+                tf.TensorSpec(shape=batches_shape, dtype=tf.int32),
+                tf.TensorSpec(shape=batches_shape, dtype=tf.float32),
+                tf.TensorSpec(shape=(*batches_shape, obs_dim[0]), dtype=tf.float32),
+                tf.TensorSpec(shape=batches_shape, dtype=tf.float32),
+                tf.TensorSpec(shape=(*batches_shape, self.max_actions), dtype=tf.bool),
             ],
         )
 
@@ -471,7 +524,7 @@ class SPOT_agent():
         self.q_target_network.set_weights(self.q_learner_network.get_weights())
 
     def save_state_transitions(self, curr_state, action, reward, next_state, not_done, next_valid_actions):
-        #not_done is 0.0 only for a true terminal state; next_valid_actions is rule based mask for next state
+        #not_done is 0.0 only for a true terminal state (between 0 and 1 to discount next state for more than one day); next_valid_actions is rule based mask for next state
         self.saved_experience.add(curr_state, action, reward, next_state, not_done, next_valid_actions)
         return
 
@@ -509,18 +562,21 @@ class SPOT_agent():
         self.optimizer.apply_gradients(zip(grads, self.q_learner_network.trainable_variables))
         return loss
 
+    def _train_steps(self, *batches):
+        for i in tf.range(self.train_batches_per_update):
+            self._train_step(*[values[i] for values in batches])
+
     def replay_experience(self):
-        saved_experience_len = len(self.saved_experience)
-        if ((saved_experience_len > self.batch_size) and (not (self.steps % self.train_interval_steps))):
-            curr_state, action, reward, next_state, not_done, next_valid_actions = self.saved_experience.sample(self.batch_size)
-            self._compiled_train_step(curr_state, action, reward, next_state, not_done, next_valid_actions)
+        if (self.steps % self.target_networks_update_interval_steps):
+            return
+
+        if (len(self.saved_experience) > self.batch_size):
+            batches = [self.saved_experience.sample(self.batch_size) for _ in range(self.train_batches_per_update)]
+            self._compiled_train_steps(*[np.stack(values) for values in zip(*batches)])
             #Defer the NumPy weight copy until default_policy actually needs it
             self._np_weights_stale = True
 
-        #Update target network weights at regular intervals
-        if (not (self.steps % self.target_networks_update_interval_steps)):
-            self.update_qtn_weights_from_qln_weights()
-        return
+        self.update_qtn_weights_from_qln_weights()
 
     def update_epsilon(self):
         self.epsilon -= self.epsilon_decay
@@ -633,42 +689,46 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
 
     #Training loop (random episodes from training data only)
     for episode_num in range(max_episodes):
-        #Reset environment for new episodes and get initial state
-        curr_state, info = spot_trading_env.reset()
-        #Valid actions from rules
-        curr_valid_actions = info['valid_actions']
+        #Reset environment for new episodes
+        env.reset()
+        idx = env.random_start_index
+        last_idx = (idx + env.steps - 1)
         episode_first_row = len(episodes_trade_transactions)
         curr_episode_rewards = 0
-        done = False
 
-        while not done:
+        #Hold is the only valid action on most days, so there is nothing to choose or learn on them. Go from one decision
+        #(day on which a buy or sell is allowed) to the next, with the rewards in between added up and discounted per day.
+        #It's the same trading problem as going day by day, with fewer steps
+        idx, valid_actions = env.find_next_decision(idx, last_idx)
+        while (idx < last_idx):
+            curr_state, _ = env.move_to_day(idx)
+
             #Get action based on policy.
-            action = spot_trading_agent.epsilon_greedy_policy(curr_state, curr_valid_actions)
+            action = spot_trading_agent.epsilon_greedy_policy(curr_state, valid_actions)
+            _, _, _, _, info = env.step(action)
 
-            #Get reward and observation of next state
-            next_state, reward, terminated, truncated, info = spot_trading_env.step(action)
-            done = (terminated or truncated)
+            #The next decision may be after this episode (but always in training data): its value is still relevant since
+            #the end of an episode is a time limit, not a terminal state
+            next_idx, next_valid_actions = env.find_next_decision((idx + 1), (env.train_end_index - 1))
+            reward = env.get_discounted_reward(idx, next_idx)
+            next_discount = GAMMA**(next_idx - idx - 1) #For days after the first one, which is discounted in training
+            spot_trading_agent.save_state_transitions(curr_state, action, reward, env.get_observation(next_idx), next_discount, next_valid_actions)
 
-            #Rule based acions for next state
-            next_valid_actions = info['valid_actions']
-
-            #Accumulate rewards per step
-            curr_episode_rewards += reward
-
-            #Save transition
-            #Only a true terminal state stops bootstrapping; time limit truncation still uses next state value
-            spot_trading_agent.save_state_transitions(curr_state, action, reward, next_state, (0.0 if terminated else 1.0), next_valid_actions)
-
-            if done:
-                #Get the trade transaction from this episode
-                for tx in info['episode_trade_transactions']:
-                    episodes_trade_transactions.append({'episode_num': episode_num, 'Date': tx['Date'], 'Action': tx['Action'], 'Price': tx['Price'], 'Quantity': tx['Quantity'], 'Avg_Price': tx.get('Avg_Price', np.nan), 'Return_Pct': tx.get('Return_Pct', np.nan), 'Profit': tx.get('Profit', np.nan), 'Days_Held': tx.get('Days_Held', np.nan), 'Notes': tx.get('Notes', ''), 'episode_reward': np.nan})
+            #Accumulate rewards (not discounted) in this episode
+            curr_episode_rewards += env.get_mark_to_market_reward(idx, min(next_idx, last_idx))
 
             #Replay experience
             spot_trading_agent.replay_experience()
 
-            curr_state = next_state
-            curr_valid_actions = next_valid_actions
+            idx, valid_actions = next_idx, next_valid_actions
+
+        #Hold until the end of the episode (if not there yet) to get the trade transactions from it
+        if ((env.random_start_index + env.curr_step - 1) < last_idx):
+            env.move_to_day(last_idx - 1)
+            _, _, _, _, info = env.step(1)
+
+        for tx in info['episode_trade_transactions']:
+            episodes_trade_transactions.append({'episode_num': episode_num, 'Date': tx['Date'], 'Action': tx['Action'], 'Price': tx['Price'], 'Quantity': tx['Quantity'], 'Avg_Price': tx.get('Avg_Price', np.nan), 'Return_Pct': tx.get('Return_Pct', np.nan), 'Profit': tx.get('Profit', np.nan), 'Days_Held': tx.get('Days_Held', np.nan), 'Notes': tx.get('Notes', ''), 'episode_reward': np.nan})
 
         #Save rewards per episode for later reference (adjust back to show approx. gain/loss as percentage of max cash including unrealized)
         if (len(episodes_trade_transactions) > episode_first_row):
@@ -693,6 +753,49 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
     #Inference only from here on
     spot_trading_agent.epsilon = 0.0
     return spot_trading_agent, meta, spot_trading_env
+
+def has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days):
+    #Same checks as load_saved_agent without loading the model and the history
+    model_file, meta_file = get_model_paths(path, tsymbol, risk_appetite)
+    try:
+        with open(meta_file) as f:
+            meta = json.load(f)
+        columns = pd.read_csv(path / f'{tsymbol}/{tsymbol}_micro_gscores.csv', index_col='Unnamed: 0', nrows=0).columns
+    except (OSError, ValueError):
+        return False
+    features = [column for column in columns if (column not in NON_FEATURE_COLUMNS)] + ['have_bought']
+    return (model_file.exists() and (meta.get('features') == features) and (meta.get('model_version') == RL_MODEL_VERSION) and (meta.get('max_episodes') == max_episodes) and (meta.get('test_days') == test_days))
+
+def train_ticker(tsymbol, max_episodes, test_days, retrain):
+    #Runs in a child process. Trained models are saved for the parent process to use
+    #One process per CPU so TensorFlow shouldn't use more than one thread in each
+    tf.config.threading.set_intra_op_parallelism_threads(1)
+    tf.config.threading.set_inter_op_parallelism_threads(1)
+
+    path = gut.get_tickers_dir()
+    try:
+        for risk_appetite in trading_profiles:
+            if (retrain or (not has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days))):
+                spot_agent_training(tsymbol, path, risk_appetite, max_episodes=max_episodes, test_days=test_days)
+    except SPOTDataError as e:
+        print(f'{tsymbol}: Skipping. {e}')
+
+def train_tickers_in_parallel(symbols, path, max_episodes, test_days, retrain):
+    #Train the tickers that need it, each in its own process. Returns (tickers trained here, tickers that failed)
+    to_train = []
+    for tsymbol in dict.fromkeys(symbols):
+        #Tickers without gScores are reported when their turn comes
+        if ((path / f'{tsymbol}/{tsymbol}_micro_gscores.csv').exists() and
+            (retrain or (not all(has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days) for risk_appetite in trading_profiles)))):
+            to_train.append(tsymbol)
+
+    if (len(to_train) < 2):
+        #Starting a process for only one isn't worth it
+        return set(), set()
+
+    print(f'Training {len(to_train)} tickers using up to {gut.get_usable_cpu_count()} processes\n', flush=True)
+    failed = gut.run_jobs_in_parallel([(tsymbol, train_ticker, (tsymbol, max_episodes, test_days, retrain)) for tsymbol in to_train])
+    return set(to_train), set(failed)
 
 def measure_swings(buy_cycle, sell_cycle, start_index, end_index):
     #gScore swings have no fixed period (like an unaligned pendulum) so measure them from history.
@@ -911,13 +1014,22 @@ def main():
 
     print('\nStart Time: ', time.strftime('%x %X'), '\n')
 
+    trained, failed = train_tickers_in_parallel(symbols, path, args.episodes, args.test_days, args.retrain)
+
     for tsymbol in symbols:
+        if (tsymbol in failed):
+            print(f'{tsymbol}: Skipping. Training failed')
+            continue
+
         ticker_summaries = []
         try:
             for risk_appetite in trading_profiles:
-                agent, meta, spot_trading_env = (None, None, None) if args.retrain else load_saved_agent(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
+                agent, meta, spot_trading_env = (None, None, None) if (args.retrain and (tsymbol not in trained)) else load_saved_agent(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
 
                 if (agent is None):
+                    if (tsymbol in trained):
+                        #Insufficient history (already reported by the training process)
+                        continue
                     agent, meta, spot_trading_env = spot_agent_training(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
                     if (agent is None):
                         continue

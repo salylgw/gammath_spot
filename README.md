@@ -236,6 +236,8 @@ For each stock, the backtester applies a strategy to the scraped data and the st
 
 Optional arguments: `--retrain` (force retraining even if a saved model exists), `--episodes <n>` and `--test_days <n>`. Run with `--help` for details.
 
+The first run trains two models (medium and high risk) for each stock, several stocks at a time (one per usable CPU). Later runs use the saved models, so they are much faster.
+
 - **`tickers/<ticker-symbol>/<ticker-symbol>_rl_signals.csv`**: Per-stock RL signals.
 - **`tickers/<watchlist_name>_rl_signals.csv`**: Watchlist-level summary for daily review.
 
