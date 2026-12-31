@@ -69,9 +69,9 @@ class GPEP:
         price_paths = np.vstack([np.ones(1000) * last_price, last_price * np.cumprod(daily_returns_sim, axis=0)])
 
         #calculate 25, 50, 75 percentile across sims (axis=1)
-        projected_df = pd.DataFrame({'low_quantile': np.percentile(price_paths, 25, axis=1),
-                                     'middle_quantile': np.percentile(price_paths, 50, axis=1),
-                                     'top_quantile': np.percentile(price_paths, 75, axis=1)}, index=range(mtd5y+1))
+        #One call for all three is faster than one call for each
+        low, middle, top = np.percentile(price_paths, [25, 50, 75], axis=1)
+        projected_df = pd.DataFrame({'low_quantile': low, 'middle_quantile': middle, 'top_quantile': top}, index=range(mtd5y+1))
 
         return projected_df
 

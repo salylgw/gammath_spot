@@ -21,6 +21,10 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 import pandas as pd
 from pathlib import Path
 import numpy as np
+try:
+    from gammath_spot import gammath_utils as gut
+except:
+    import gammath_utils as gut
 #from talib import MACD
 try:
     from gammath_spot.bardgen_tilib import compute_macd
@@ -133,10 +137,10 @@ def get_macd_signals(tsymbol, df, path, macd_lines=None):
     #Check which percentile quarter do current -ve and +ve trend days fall
     if (curr_days_in_negative > 0):
         #Get values for -ve trend days counts at 25/50/75 percentile
-        bp, mp, tp = macd_neg_days_count_series.quantile([0.25, 0.5, 0.75])
+        bp, mp, tp = gut.get_quartiles(macd_neg_days_count_series.to_numpy())
 
         #Get values for -ve diff at 25/50/75 percentile
-        bp_diff, mp_diff, tp_diff = macd_neg_diff_count_series.quantile([0.25, 0.5, 0.75])
+        bp_diff, mp_diff, tp_diff = gut.get_quartiles(macd_neg_diff_count_series.to_numpy())
 
         if (curr_macd_ndiff < mp_diff):
             curr_diff_quantile_str = 'bottom half'
@@ -178,10 +182,10 @@ def get_macd_signals(tsymbol, df, path, macd_lines=None):
     elif (curr_days_in_positive > 0):
 
         #Get percentile values for +ve trend days counts
-        bp, mp, tp = macd_pos_days_count_series.quantile([0.25, 0.5, 0.75])
+        bp, mp, tp = gut.get_quartiles(macd_pos_days_count_series.to_numpy())
 
         #Get percentile values for +ve diff
-        bp_diff, mp_diff, tp_diff = macd_pos_diff_count_series.quantile([0.25, 0.5, 0.75])
+        bp_diff, mp_diff, tp_diff = gut.get_quartiles(macd_pos_diff_count_series.to_numpy())
 
         if (curr_macd_pdiff <= mp_diff):
             curr_diff_quantile_str = 'bottom half'

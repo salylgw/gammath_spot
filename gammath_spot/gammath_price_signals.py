@@ -150,7 +150,7 @@ def get_price_signals(tsymbol, df):
     if (last_falling_days_count > 0):
         price_dir = 'falling'
         #Get percentile values
-        bp, mp, tp = price_consec_falling_days_count_series.quantile([0.25, 0.5, 0.75])
+        bp, mp, tp = gut.get_quartiles(price_consec_falling_days_count_series.to_numpy())
 
         #Log quantile for days count
         if (last_falling_days_count < mp):
@@ -183,7 +183,7 @@ def get_price_signals(tsymbol, df):
 
     elif (last_rising_days_count > 0):
         price_dir = 'rising'
-        bp, mp, tp = price_consec_rising_days_count_series.quantile([0.25, 0.5, 0.75])
+        bp, mp, tp = gut.get_quartiles(price_consec_rising_days_count_series.to_numpy())
 
         #Log quantile for days count
         if (last_rising_days_count < mp):
@@ -219,7 +219,7 @@ def get_price_signals(tsymbol, df):
 
     #Get current price percentiles for most recent 52-week range
     one_year_prices = df['Close'][(prices_len-mtdpy):]
-    bp, mp, tp = one_year_prices.quantile([0.25, 0.5, 0.75])
+    bp, mp, tp = gut.get_quartiles(one_year_prices.dropna().to_numpy())
 
     #Log quantile for current price in 52-week range
     if (lp < mp):

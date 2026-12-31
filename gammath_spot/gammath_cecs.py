@@ -37,7 +37,7 @@ def get_current_env_confidence_score(df, fg_market=None):
     price_changes = df['Close'].pct_change(fill_method=None)
 
     #Get mean percent change per day
-    bp, mp, tp = price_changes.quantile([0.25, 0.50, 0.75])
+    bp, mp, tp = gut.get_quartiles(price_changes.dropna().to_numpy())
     last_price_change = price_changes[len(price_changes)-1]
 
     # Price change and broad fear gauge are not in different direction.

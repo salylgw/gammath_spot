@@ -468,7 +468,8 @@ def get_curr_ker(observations, lbw=14, state=None, return_state=False):
     return KER
 
 def get_quartiles(values):
-    #25/50/75 percentile (same as quantile() of pandas Series but much faster for small arrays); NaN when there are no values
+    #25/50/75 percentile (same as quantile() of pandas Series but much faster); NaN when there are no values
+    #values: numpy array without NaNs (unlike pandas, NaNs are not skipped here so drop them first)
     if (len(values) == 0):
         return np.nan, np.nan, np.nan
 
@@ -621,7 +622,7 @@ def compute_broad_fg_gscore(as_of_date=None, market=DEFAULT_FG_MARKET):
     broad_fg_gscore = gscores_memo.get(fg_len)
     if (broad_fg_gscore is None):
         fg_history = closes[:fg_len]
-        bp, mp, tp = np.quantile(fg_history, [0.25, 0.50, 0.75])
+        bp, mp, tp = get_quartiles(fg_history)
         curr_fg = fg_history[-1]
         if (curr_fg <= bp):
             broad_fg_gscore = 1.0

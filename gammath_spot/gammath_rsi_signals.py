@@ -21,6 +21,10 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 import pandas as pd
 from pathlib import Path
 import numpy as np
+try:
+    from gammath_spot import gammath_utils as gut
+except:
+    import gammath_utils as gut
 #If you want to use talib, you might need to use conda
 #and use conda install -c conda-forge ta-lib
 #from talib import RSI
@@ -106,7 +110,7 @@ def get_rsi_signals(tsymbol, df, path, rsi=None):
 
     if (curr_oversold_count > 0):
         #Get percentile values for oversold days count
-        bp, mp, tp = rsi_os_count_series.quantile([0.25, 0.5, 0.75])
+        bp, mp, tp = gut.get_quartiles(rsi_os_count_series.to_numpy())
 
         if (curr_oversold_count < mp):
             curr_count_quantile_str = 'oversold day-count in bottom half'
@@ -124,7 +128,7 @@ def get_rsi_signals(tsymbol, df, path, rsi=None):
 
     elif (curr_overbought_count > 0):
         #Get percentile values for overbought days count
-        bp, mp, tp = rsi_ob_count_series.quantile([0.25, 0.5, 0.75])
+        bp, mp, tp = gut.get_quartiles(rsi_ob_count_series.to_numpy())
 
         if (curr_overbought_count < mp):
             curr_count_quantile_str = 'overbought day-count in bottom half'
