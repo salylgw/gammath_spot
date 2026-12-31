@@ -27,12 +27,12 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 #The weight is derived based on how stable is a micro-gScore
 #Following code is simplified as weight is derived from summing, overall components so order doesn't matter
 #Variance ratios stay paired with own loadings as that is guaranteed by PCA
+#That sum over all components is same as (correlation matrix @ reference)/trace so there is no need to fit PCA.
+#Running sums provide the correlation matrix for every day in one pass
 
 from pathlib import Path
 import pandas as pd
 import numpy as np
-from sklearn.preprocessing import StandardScaler
-from sklearn.decomposition import PCA
 try:
     from gammath_spot import gammath_utils as gut
 except:
@@ -41,56 +41,45 @@ except:
 def get_pca_derived_gscores(df_micro_gscores_history):
     mtdpy, _ = gut.get_min_trading_days()
 
-    micro_gscore_data = df_micro_gscores_history.values
-    time_steps, num_dimensions = micro_gscore_data.shape
+    micro_gscore_data = df_micro_gscores_history.to_numpy(dtype=float)
+    time_steps = len(micro_gscore_data)
 
     pca_derived_overall_gscores = np.full(time_steps, np.nan)
 
-    max_abs_pca_derived_gscore_so_far = 0.0
+    if (time_steps > mtdpy):
+        if not np.isfinite(micro_gscore_data).all():
+            raise ValueError('Micro-gScores history has missing or infinite values')
 
-    #Reference direction [based on micro-gScores where 1 means discounted and -1 means premium]
-    reference = np.ones(num_dimensions)
+        #Row i of everything below uses data upto and including day i
+        num_days = np.arange(1, time_steps+1)[:, None]
 
-    for time_step in range(mtdpy, time_steps):
-        #Obtain data upto time_step [must not lookahead]
-        micro_gscore_data_so_far = micro_gscore_data[:time_step]
+        #Offset from first day doesn't change the correlations and keeps constant micro-gScores at exact 0
+        data = micro_gscore_data - micro_gscore_data[0]
+        means = data.cumsum(axis=0) / num_days
+        covariances = (data[:, :, None] * data[:, None, :]).cumsum(axis=0) / num_days[:, :, None]
+        covariances -= means[:, :, None] * means[:, None, :]
 
-        #Scale micro-gScores. Need to have mean at 0.0 for PCA
-        scaler = StandardScaler()
-        scaled_data = scaler.fit_transform(micro_gscore_data_so_far)
+        #Constant micro-gScores (so far) get a scale of 1. Their covariances are 0 so weight is 0
+        constant = (np.maximum.accumulate(data, axis=0) == np.minimum.accumulate(data, axis=0))
+        variances = np.diagonal(covariances, axis1=1, axis2=2)
+        scales = np.sqrt(np.where(constant, 1.0, variances))
 
-        #Use all component to extact explained varience ratio for each component
-        pca = PCA(n_components=num_dimensions)
-        #PCA on standardized data is equivalent of eigenvalue decomposition of correlation matrix
-        pca.fit(scaled_data)
+        #Correlation matrix @ reference where reference is 1 for all micro-gScores [1 means discounted and -1 means premium]
+        #Trace is left out as weight size gets normalized below
+        micro_gscore_weights = (covariances / (scales[:, :, None] * scales[:, None, :])).sum(axis=2)
 
-        #Use variance ratio for each component variance weights
-        component_variance_weights = pca.explained_variance_ratio_
-        component_loadings = pca.components_
-
-        #How much each component points along the reference direction
-        #Cancel out orientation
-        alignment = component_loadings @ reference
-
-        #Derive weightage for each standardized micro-gScore
-        micro_gscore_weights = ((component_variance_weights * alignment) @ component_loadings)
         #convert to weights on uncentered micro-gScores
-        weights = micro_gscore_weights / scaler.scale_
+        weights = micro_gscore_weights / scales
 
         #Make weight size comparable across steps
-        weight_size = np.abs(weights).sum()
-        if (weight_size > 0):
-            weights = weights / weight_size
+        weight_sizes = np.abs(weights).sum(axis=1, keepdims=True)
+        weights = np.divide(weights, weight_sizes, out=np.zeros_like(weights), where=(weight_sizes > 0))
 
-        #Current time_step score; 0 is not centered in micro gScores so no centering
-        current_pca_derived_overall_gscore = (micro_gscore_data[time_step] @ weights)
-        max_abs_pca_derived_gscore_so_far = max(max_abs_pca_derived_gscore_so_far, abs(current_pca_derived_overall_gscore))
+        #Each day's score uses weights upto previous day [must not lookahead]; 0 is not centered in micro gScores so no centering
+        gscores = (micro_gscore_data[mtdpy:] * weights[mtdpy-1:-1]).sum(axis=1)
 
         #Normalize PCA derived overall gscore (Maintain original scale of -1 to +1)
-        if (max_abs_pca_derived_gscore_so_far > 0):
-            pca_derived_overall_gscores[time_step] = current_pca_derived_overall_gscore/max_abs_pca_derived_gscore_so_far
-        else:
-            pca_derived_overall_gscores[time_step] = 0.0
+        max_abs_gscores_so_far = np.maximum.accumulate(np.abs(gscores))
+        pca_derived_overall_gscores[mtdpy:] = np.divide(gscores, max_abs_gscores_so_far, out=np.zeros_like(gscores), where=(max_abs_gscores_so_far > 0))
 
-
-    return pd.DataFrame({'Weighted_gScores': pca_derived_overall_gscores}, index=range(len(pca_derived_overall_gscores)))
+    return pd.DataFrame({'Weighted_gScores': pca_derived_overall_gscores}, index=range(time_steps))
