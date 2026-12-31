@@ -36,6 +36,11 @@ LGSTIC_HALF_LIFE_YEARS = 1.0
 
 DAYS_PER_YEAR = 365.25
 
+def sigmoid(logits):
+    #Numerically stable: exponent is never positive so there is no overflow
+    e = np.exp(-np.abs(logits))
+    return np.where(logits >= 0, 1.0, e) / (1.0 + e)
+
 def local_logistic_regression(x, y, sample_weights=None, max_iter=100, tol=1e-8):
     """Minimal (weighted) logistic trend and estimate next interval"""
 
@@ -47,7 +52,7 @@ def local_logistic_regression(x, y, sample_weights=None, max_iter=100, tol=1e-8)
     if n == 0:
         raise ValueError("No data for logistic regression")
 
-    if not np.all(np.isin(y, [0, 1])):
+    if not np.all((y == 0) | (y == 1)):
         raise ValueError("Only 0 and 1 allowed")
 
     #Equal weights unless specified
@@ -69,61 +74,60 @@ def local_logistic_regression(x, y, sample_weights=None, max_iter=100, tol=1e-8)
         accuracy = 1.0
         return next_p, accuracy
 
-    #Intercept and time slope
-    X = np.column_stack((np.ones(n), z))
-    beta = np.zeros(2)
+    #Intercept (b0) and time slope (b1)
+    b0, b1 = 0.0, 0.0
+    logits = np.zeros(n)
+    wy = w * y
 
     #L2 regularization on slope only
-    penalty = np.diag([0.0, 1.0])
+    def objective(logits, b1):
+        return float(w @ np.logaddexp(0.0, logits) - wy @ logits) + 0.5 * b1 * b1
 
-    def objective(b):
-        logits = X @ b
-        return (np.sum(w * (np.logaddexp(0.0, logits) - y * logits)) + 0.5 * b @ penalty @ b)
+    curr_objective = objective(logits, b1)
 
     for _ in range(max_iter):
-        logits = X @ beta
-
         #Numerically stable sigmoid
-        p = np.empty_like(logits)
-        positive = logits >= 0
-        p[positive] = 1.0 / (1.0 + np.exp(-logits[positive]))
+        p = sigmoid(logits)
 
-        e = np.exp(logits[~positive])
-        p[~positive] = e / (1.0 + e)
+        residuals = w * p - wy
+        gradient_0 = float(residuals.sum())
+        gradient_1 = float(residuals @ z) + b1
 
-        gradient = X.T @ (w * (p - y)) + penalty @ beta
+        #Hessian is a symmetric 2x2 matrix so its inverse is simple
         weights = w * p * (1.0 - p)
+        weights_z = weights * z
+        h00 = float(weights.sum()) + 1e-10
+        h01 = float(weights_z.sum())
+        h11 = float(weights_z @ z) + 1.0 + 1e-10
+        determinant = h00 * h11 - h01 * h01
 
-        hessian = (X.T * weights) @ X + penalty
-        hessian += np.eye(2) * 1e-10
-
-        step = np.linalg.solve(hessian, gradient)
-        old_objective = objective(beta)
+        step_0 = (h11 * gradient_0 - h01 * gradient_1) / determinant
+        step_1 = (h00 * gradient_1 - h01 * gradient_0) / determinant
 
         #Backtracking ensures that each step does not increase the loss
         scale = 1.0
         while scale > 1e-8:
-            candidate = beta - scale * step
-            if objective(candidate) <= old_objective:
+            candidate_0 = b0 - scale * step_0
+            candidate_1 = b1 - scale * step_1
+            candidate_logits = candidate_0 + candidate_1 * z
+            candidate_objective = objective(candidate_logits, candidate_1)
+            if candidate_objective <= curr_objective:
                 break
             scale *= 0.5
 
         if scale <= 1e-8:
             break
 
-        beta = candidate
+        b0, b1, logits, curr_objective = candidate_0, candidate_1, candidate_logits, candidate_objective
 
-        if np.max(np.abs(scale * step)) < tol:
+        if scale * max(abs(step_0), abs(step_1)) < tol:
             break
 
-    #(Weighted) in-sample accuracy, using a 0.5 classifiction threshold
-    logits = X @ beta
-    probabilities = 1.0 / (1.0 + np.exp(-np.clip(logits, -500, 500)))
-    accuracy = round(np.sum(w * ((probabilities >= 0.5).astype(int) == y)) / np.sum(w), 3)
+    #(Weighted) in-sample accuracy, using a 0.5 classifiction threshold (probability >= 0.5 when logit >= 0)
+    accuracy = round(float(w @ ((logits >= 0) == y)) / float(np.sum(w)), 3)
 
     #Estimate the next interval
-    next_logit = beta[0] + beta[1] * next_z
-    next_p = 1.0 / (1.0 + np.exp(-np.clip(next_logit, -500, 500)))
+    next_p = float(sigmoid(np.array([b0 + b1 * next_z]))[0])
 
     return next_p, accuracy
 
@@ -133,35 +137,68 @@ def get_dates(dates):
 
 def get_decay_weights(end_dates, as_of, half_life_years=LGSTIC_HALF_LIFE_YEARS):
     #Weight by calendar age of each sample (end date of interval): 1 at as_of, 0.5 a half-life earlier
-    age_years = (as_of - pd.Series(end_dates)).dt.days.to_numpy(dtype=float) / DAYS_PER_YEAR
+    ages = np.datetime64(as_of, 'D') - np.asarray(end_dates).astype('datetime64[D]')
+    age_years = ages.astype(float) / DAYS_PER_YEAR
     return np.power(0.5, age_years / half_life_years)
 
-def get_lgstic_history(df):
+class LgsticHistory:
     """
-    Last LGSTIC_HISTORY_YEARS of df's prices (df must end at the date being analyzed; nothing after it is used).
-    Returns dates, closes, years of history used and whether history covers LGSTIC_HISTORY_YEARS.
+    Price history for logistic regression as of any of its days. Dates are parsed only once, so
+    use the same instance for all the days to be analyzed (e.g. historian).
     """
-    hist = df[['Date', 'Close']].dropna()
 
-    if hist.empty:
-        raise ValueError("No price history for logistic regression")
+    def __init__(self, df):
+        hist = df[['Date', 'Close']]
+        known = hist.notna().all(axis=1).to_numpy()
+        hist = hist[known]
 
-    dates = get_dates(hist.Date)
-    closes = hist.Close.astype(float).reset_index(drop=True)
-    as_of = dates.iloc[-1]
+        #Number of days with a price up to each day of df
+        self.known_count = np.cumsum(known)
+        self.closes = hist.Close.to_numpy(dtype=float)
+        dates = pd.DatetimeIndex(get_dates(hist.Date))
+        self.days = dates.to_numpy().astype('datetime64[D]')
+        self.cutoff_days = (dates - pd.DateOffset(years=LGSTIC_HISTORY_YEARS)).to_numpy().astype('datetime64[D]')
 
-    cutoff = as_of - pd.DateOffset(years=LGSTIC_HISTORY_YEARS)
+    def get_up_probability(self, end_index=None):
+        """
+        UP probability after approx. a month (not rounded) and info (history_years, enough_history, intervals, accuracy) as of
+        the day before end_index (default: last day). Nothing after that day is used.
+        """
+        end = len(self.closes)
+        if (end_index is not None):
+            end = int(self.known_count[end_index-1])
 
-    #Enough history when there's price data at or before the cutoff
-    enough_history = bool(dates.iloc[0] <= cutoff)
+        if (end == 0):
+            raise ValueError("No price history for logistic regression")
 
-    in_window = (dates > cutoff)
-    dates = dates[in_window].reset_index(drop=True)
-    closes = closes[in_window].reset_index(drop=True)
+        as_of = self.days[end-1]
+        cutoff = self.cutoff_days[end-1]
 
-    history_years = round((as_of - dates.iloc[0]).days / DAYS_PER_YEAR, 2)
+        #Last LGSTIC_HISTORY_YEARS. Enough history when there's price data at or before the cutoff
+        start = int(np.searchsorted(self.days[:end], cutoff, side='right'))
+        enough_history = (start > 0)
+        history_years = round(int((as_of - self.days[start]).astype(int)) / DAYS_PER_YEAR, 2)
 
-    return dates, closes, history_years, enough_history
+        #Get price sigmoid (approx. 1-month interval)
+        closes = self.closes[start:end]
+        y_vals_20d = gut.get_price_sigmoid(closes, LGSTIC_INTERVAL_DAYS).to_numpy(dtype=float)
+        end_indices = gut.get_price_sigmoid_end_indices(len(closes), LGSTIC_INTERVAL_DAYS)
+
+        if (len(y_vals_20d) == 0):
+            raise ValueError("Not enough price history for logistic regression")
+
+        #Newest interval weighs most
+        sample_weights = get_decay_weights(self.days[start:end][end_indices], as_of)
+
+        #Fit logistic trend
+        next_20d_p, accuracy_score_20d = local_logistic_regression(np.arange(len(y_vals_20d), dtype=float), y_vals_20d, sample_weights)
+
+        return next_20d_p, {
+            'history_years': history_years,
+            'enough_history': enough_history,
+            'intervals': len(y_vals_20d),
+            'accuracy': accuracy_score_20d,
+        }
 
 #Get UP/DOWN probabilities after approximately a month
 def get_lgstic_signals(tsymbol, df, path):
@@ -170,32 +207,10 @@ def get_lgstic_signals(tsymbol, df, path):
     LGSTIC_HISTORY_YEARS of df's history (df must end at the date being analyzed).
     Returns UP probability, log and info (history_years, enough_history, intervals, accuracy).
     """
-    dates, prices, history_years, enough_history = get_lgstic_history(df)
-
-    #Get price sigmoid (approx. 1-month interval)
-    sigmoid_vals_20d = gut.get_price_sigmoid(prices, LGSTIC_INTERVAL_DAYS)
-    end_indices = gut.get_price_sigmoid_end_indices(len(prices), LGSTIC_INTERVAL_DAYS)
-
-    y_vals_20d = np.array(sigmoid_vals_20d).ravel()
-    x_vals_20d = np.arange(len(y_vals_20d), dtype=float)
-
-    if (len(y_vals_20d) == 0):
-        raise ValueError("Not enough price history for logistic regression")
-
-    #Newest interval weighs most
-    sample_weights = get_decay_weights(dates.iloc[end_indices], dates.iloc[-1])
-
-    #Fit logistic trend
-    next_20d_p, accuracy_score_20d = local_logistic_regression(x_vals_20d, y_vals_20d, sample_weights)
+    next_20d_p, lgstic_info = LgsticHistory(df).get_up_probability()
     a20dup = round(next_20d_p, 3)
 
     #Log output for quick reference
-    lgstic_log = f'Probability after approx. a month: UP:{a20dup}, DOWN: {round((1-a20dup), 3)},accu_score:{accuracy_score_20d},history_years:{history_years}/{LGSTIC_HISTORY_YEARS},half_life_years:{LGSTIC_HALF_LIFE_YEARS}'
-    lgstic_info = {
-        'history_years': history_years,
-        'enough_history': enough_history,
-        'intervals': len(y_vals_20d),
-        'accuracy': accuracy_score_20d,
-    }
+    lgstic_log = f'Probability after approx. a month: UP:{a20dup}, DOWN: {round((1-a20dup), 3)},accu_score:{lgstic_info["accuracy"]},history_years:{lgstic_info["history_years"]}/{LGSTIC_HISTORY_YEARS},half_life_years:{LGSTIC_HALF_LIFE_YEARS}'
 
     return a20dup, lgstic_log, lgstic_info

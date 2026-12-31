@@ -87,7 +87,8 @@ import sys
 
 class GSA:
     def do_stock_history_analysis(self, tsymbol, path, df, need_signals_info=True, generate_charts=False, lt_df=None, indicators=None):
-        #indicators: precomputed RSI, MFI, Bollinger bands, MACD and slow stochastic of df (see TIHistory in cgptgen_tilib)
+        #indicators: precomputed RSI, MFI, Bollinger bands, MACD, slow stochastic and Kalman filter state means of df (see TIHistory in
+        #cgptgen_tilib) and up_probability (see LgsticHistory in gammath_lgstic_signals). Missing ones are computed here
         if (indicators is None):
             indicators = {}
 
@@ -203,7 +204,7 @@ class GSA:
             kf_final_score = 0
 
             #Kalman Filter signals
-            kf_df, kf_gscore, kf_max_score, kf_signals, curr_ker = gkf.get_kf_state_means(tsymbol, df)
+            kf_df, kf_gscore, kf_max_score, kf_signals, curr_ker = gkf.get_kf_state_means(tsymbol, df, indicators.get('kf'))
             kf_final_score = round((kf_gscore/kf_max_score), 3)
             overall_sh_gscore += kf_final_score
 
@@ -230,20 +231,28 @@ class GSA:
         except Exception:
             print('\nERROR: generating signals from OLS data ', tsymbol, ': ', sys.exc_info()[0])
 
-        # Probability signals
-        if need_signals_info:
-            try:
-                probability_score = 0
-                prob_max_score = 10
-                probability_log = ''
+        #Probability signals are informational only (not part of SH_gScore)
+        #Logistic regression uses longer history (up to 20 years; lt_df or precomputed probability) when provided
+        try:
+            probability_score = 0
+            prob_max_score = 10
+            probability_log = ''
+            probability_final_score = 0
 
-                #Probability signals are informational only (not part of SH_gScore) so skip when signals info isn't needed (e.g. gScores history)
-                #Logistic regression uses longer history (lt_df; up to 20 years) when provided
+            if need_signals_info:
                 probability_score, prob_max_score, probability_log = gproba.get_probabilty_signals(tsymbol, df, path, lt_df)
-            except RuntimeError:
-                print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
-            except ValueError:
-                print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
+            else:
+                #Only the score is needed (e.g. gScores history)
+                up_probability = indicators.get('up_probability')
+                if (up_probability is None):
+                    up_probability = gproba.get_up_probability(df, lt_df)
+                probability_score = gproba.get_probability_score(up_probability)
+
+            probability_final_score = round((probability_score/prob_max_score), 3)
+        except RuntimeError:
+            print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
+        except ValueError:
+            print('\nERROR: generating probability signals for ', tsymbol, ': ', sys.exc_info()[0])
 
         #Current environment confidence score
         try:
@@ -295,6 +304,7 @@ class GSA:
         sh_gScore_df.loc[0, "Stoch"] = stoch_final_score
         sh_gScore_df.loc[0, "CECS"] = cecs_final_score
         sh_gScore_df.loc[0, "LSR"] = local_sr_final_score
+        sh_gScore_df.loc[0, "Probability"] = probability_final_score
         sh_gScore_df.loc[0, "TPC5Y"] = tpc5y
         sh_gScore_df.loc[0, "SH_gScore"] = round((overall_sh_gscore/10), 3)
 

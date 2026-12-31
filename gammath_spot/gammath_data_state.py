@@ -71,7 +71,8 @@ DEFAULT_FG_MARKET = gdp.DEFAULT_FG_MARKET
 #     LSR (line through the last price no longer depends on rounding noise)
 #  5: RSI and MFI are computed from the first day of saved history (instead of restarting at the first day of each 5Y window)
 #  6: MACD and slow stochastic are also computed from the first day of saved history
-GSCORES_VERSION = 6
+#  7: Kalman filter is also computed from the first day of saved history and Probability (logistic regression) is added
+GSCORES_VERSION = 7
 
 #Max relative difference treated as noise between two fetches of the same data
 #(Yahoo Finance re-computed adjusted prices differ by up to ~2e-6; smallest dividend adjustments are ~5e-5)

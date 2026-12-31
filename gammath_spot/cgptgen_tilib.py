@@ -22,8 +22,10 @@ import numpy as np
 
 try:
     from gammath_spot.bardgen_tilib import compute_macd, compute_stochastic_slow
+    from gammath_spot.gammath_kf_signals import kf_state_means
 except:
     from bardgen_tilib import compute_macd, compute_stochastic_slow
+    from gammath_kf_signals import kf_state_means
 
 #Relative difference of typical prices that is only rounding noise of (high+low+close)/3
 TYPICAL_PRICE_NOISE = 1e-12
@@ -212,9 +214,9 @@ def compute_mfi(high_prices, low_prices, close_prices, volumes, period=14, state
 
 class TIHistory:
     """
-    RSI, MFI, Bollinger bands, MACD and slow stochastic of a growing price history. Values of each day are computed only once (when appended)
+    RSI, MFI, Bollinger bands, MACD, slow stochastic and Kalman filter state means of a growing price history. Values of each day are computed only once (when appended)
     and shared by all history windows that include that day.
-    RSI and MACD depend on where the history starts, so always start with the first day of the saved history. Otherwise,
+    RSI, MACD and Kalman filter depend on where the history starts, so always start with the first day of the saved history. Otherwise,
     gScores of the same day will not be the same in analyzer, historian and incremental historian runs.
     """
 
@@ -224,9 +226,11 @@ class TIHistory:
         self.bb_state = None
         self.macd_state = None
         self.stoch_state = None
+        self.kf_state = None
         no_values = np.array([], dtype=float)
         self.values = {'rsi': no_values, 'mfi': no_values, 'ub': no_values, 'mb': no_values, 'lb': no_values,
-                       'macd': no_values, 'macd_signal': no_values, 'macd_hist': no_values, 'slowk': no_values, 'slowd': no_values}
+                       'macd': no_values, 'macd_signal': no_values, 'macd_hist': no_values, 'slowk': no_values, 'slowd': no_values,
+                       'kf': no_values}
 
     def append(self, df):
         #df: days following the ones already appended
@@ -236,12 +240,14 @@ class TIHistory:
         new_values['ub'], new_values['mb'], new_values['lb'], self.bb_state = compute_bollinger_bands(df.Close, state=self.bb_state, return_state=True)
         new_values['macd'], new_values['macd_signal'], new_values['macd_hist'], self.macd_state = compute_macd(df.Close, state=self.macd_state, return_state=True)
         new_values['slowk'], new_values['slowd'], self.stoch_state = compute_stochastic_slow(df.High, df.Low, df.Close, state=self.stoch_state, return_state=True)
+        new_values['kf'], _, self.kf_state = kf_state_means(df.Close, state=self.kf_state, return_state=True)
 
         for name, values in new_values.items():
-            self.values[name] = np.concatenate((self.values[name], values.to_numpy()))
+            self.values[name] = np.concatenate((self.values[name], np.asarray(values)))
 
     def get_window_indicators(self, start_index, end_index):
         #Indicators (0-indexed) of days start_index to end_index-1. Pass these to GSA.do_stock_history_analysis()
         window = {name: pd.Series(values[start_index:end_index]) for name, values in self.values.items()}
         return {'rsi': window['rsi'], 'mfi': window['mfi'], 'bbands': (window['ub'], window['mb'], window['lb']),
-                'macd': (window['macd'], window['macd_signal'], window['macd_hist']), 'stoch': (window['slowk'], window['slowd'])}
+                'macd': (window['macd'], window['macd_signal'], window['macd_hist']), 'stoch': (window['slowk'], window['slowd']),
+                'kf': window['kf']}

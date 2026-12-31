@@ -24,13 +24,16 @@ import pandas as pd
 
 try:
     from gammath_spot.gammath_pdp import get_price_dir_probability
-    from gammath_spot.gammath_lgstic_signals import get_lgstic_signals, get_dates, LGSTIC_HISTORY_YEARS
+    from gammath_spot.gammath_lgstic_signals import LgsticHistory, get_lgstic_signals, get_dates, LGSTIC_HISTORY_YEARS
 except:
     from gammath_pdp import get_price_dir_probability
-    from gammath_lgstic_signals import get_lgstic_signals, get_dates, LGSTIC_HISTORY_YEARS
+    from gammath_lgstic_signals import LgsticHistory, get_lgstic_signals, get_dates, LGSTIC_HISTORY_YEARS
 
 ENOUGH_HISTORY_NOTE = 'ENOUGH_HISTORY'
 NOT_ENOUGH_HISTORY_NOTE = 'NOT_ENOUGH_HISTORY_FOR_LONG_TERM_PROBABILITY'
+
+#Max of probability score
+PROBABILITY_MAX_SCORE = 10
 
 PROBABILITY_COLUMNS = ('Date', 'Up_Probability', 'Probability_Score', 'Accuracy', 'Intervals', 'History_Years', 'Enough_History', 'Note')
 
@@ -44,16 +47,8 @@ def get_lt_history(df, lt_df):
 
     return lt_df[known].reset_index(drop=True)
 
-def get_probabilty_signals(tsymbol, df, path, lt_df=None):
-    """
-    Generate score based on empirical next day probability,
-    and 1-month trend probability (weighted logistic regression over up to 20 years of lt_df history).
-    Not enough (less than 20 years) history is noted and flagged.
-    Saves results to <tsymbol>_probability.csv.
-    """
-    _, pdp_log = get_price_dir_probability(df)
-    after_month_p, lgstic_log, lgstic_info = get_lgstic_signals(tsymbol, get_lt_history(df, lt_df), path)
-
+def get_probability_score(after_month_p):
+    #Score (max PROBABILITY_MAX_SCORE) of UP probability after approx. a month
     if (after_month_p < 0.4):
         probability_score = -1.0
     elif (after_month_p < 0.5):
@@ -67,8 +62,24 @@ def get_probabilty_signals(tsymbol, df, path, lt_df=None):
     else:
         probability_score = 0.0
 
-    prob_max_score = 10
-    probability_score = round(probability_score*10)
+    return round(probability_score*PROBABILITY_MAX_SCORE)
+
+def get_up_probability(df, lt_df=None):
+    #UP probability after approx. a month (without saving or logging anything)
+    return round(LgsticHistory(get_lt_history(df, lt_df)).get_up_probability()[0], 3)
+
+def get_probabilty_signals(tsymbol, df, path, lt_df=None):
+    """
+    Generate score based on empirical next day probability,
+    and 1-month trend probability (weighted logistic regression over up to 20 years of lt_df history).
+    Not enough (less than 20 years) history is noted and flagged.
+    Saves results to <tsymbol>_probability.csv.
+    """
+    _, pdp_log = get_price_dir_probability(df)
+    after_month_p, lgstic_log, lgstic_info = get_lgstic_signals(tsymbol, get_lt_history(df, lt_df), path)
+
+    probability_score = get_probability_score(after_month_p)
+    prob_max_score = PROBABILITY_MAX_SCORE
     prob_string = f'Probabilities score: {probability_score}/{prob_max_score}'
     probability_log = f'{prob_string}\n{pdp_log}\n{lgstic_log}'
 

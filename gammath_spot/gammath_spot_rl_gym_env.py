@@ -332,7 +332,8 @@ class SPOT_environment(gym.Env):
             raise SPOTDataError(f'Micro and weighted gScores history lengths differ for {tsymbol}. Please rerun gScore historian tool')
 
         #Filter out parts not needed for RL
-        self.SPOT_vals = df.drop(['Date', 'Close', 'TPC5Y'], axis=1)
+        #Probability is informational only (not used as a feature)
+        self.SPOT_vals = df.drop(['Date', 'Close', 'TPC5Y', 'Probability'], axis=1, errors='ignore')
         self.feature_cols = list(self.SPOT_vals.columns)
         vals_np = self.SPOT_vals.to_numpy(dtype=np.float32, copy=True)
         self.num_rows = len(vals_np)

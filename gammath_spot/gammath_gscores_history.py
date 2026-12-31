@@ -29,12 +29,14 @@ try:
     from gammath_spot import gammath_stocks_analysis as gsa
     from gammath_spot import gammath_mg_pca as gspca
     from gammath_spot.cgptgen_tilib import TIHistory
+    from gammath_spot.gammath_lgstic_signals import LgsticHistory
 except:
     import gammath_utils as gut
     import gammath_data_state as gdst
     import gammath_stocks_analysis as gsa
     import gammath_mg_pca as gspca
     from cgptgen_tilib import TIHistory
+    from gammath_lgstic_signals import LgsticHistory
 
 def get_missing_gscores_count(df, gscores):
 
@@ -147,15 +149,20 @@ class GSH:
             #Create a GSA instance
             gsa_instance = gsa.GSA()
 
-            #Compute RSI, MFI, Bollinger bands, MACD and slow stochastic of each day once (instead of recomputing these for each window)
+            #Compute RSI, MFI, Bollinger bands, MACD, slow stochastic and Kalman filter of each day once (instead of recomputing these for each window)
             ti_history = TIHistory()
             ti_history.append(df)
+
+            #Logistic regression uses up to 20 years of history before each day (not limited to the 5Y window)
+            lgstic_history = LgsticHistory(df)
 
             #Brute force (initial experiment; optimize later) for now to run through entire history
             for i in range(missing_gscores_count):
                 #Use a different df starting index 0 (new df for each window keeps the numeric dtypes; copying into a preallocated empty df makes all columns object dtype, which is slower)
                 df1 = df.iloc[initial_start_index+i:initial_end_index+i].reset_index(drop=True)
-                interim_df_gscores.iloc[i], signals = gsa_instance.do_stock_history_analysis(tsymbol, path, df1, need_signals_info=False, indicators=ti_history.get_window_indicators(initial_start_index+i, initial_end_index+i))
+                indicators = ti_history.get_window_indicators(initial_start_index+i, initial_end_index+i)
+                indicators['up_probability'] = round(lgstic_history.get_up_probability(initial_end_index+i)[0], 3)
+                interim_df_gscores.iloc[i], signals = gsa_instance.do_stock_history_analysis(tsymbol, path, df1, need_signals_info=False, indicators=indicators)
 
             if (gscores_history_exists):
                 df_gscores = pd.concat([df_gscores, interim_df_gscores], ignore_index=True)

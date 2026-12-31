@@ -329,7 +329,7 @@ def get_min_trading_days():
 
 
 def get_sh_gscores_df_columns():
-    sh_gscores_columns = ('Date', 'Close', 'Price', 'RSI', 'BBANDS', 'MACD', 'KF', 'OLS', 'MFI', 'Stoch', 'SH_gScore', 'CECS', 'TPC5Y', 'LSR')
+    sh_gscores_columns = ('Date', 'Close', 'Price', 'RSI', 'BBANDS', 'MACD', 'KF', 'OLS', 'MFI', 'Stoch', 'SH_gScore', 'CECS', 'TPC5Y', 'LSR', 'Probability')
 
     return sh_gscores_columns
 
@@ -435,20 +435,57 @@ def get_watchlist_list():
 
     return wl_fp_list
 
-def get_curr_ker(observations, lbw=14):
-    #Calculate Kauman Efficiency Ratio
-    #Obtain net change over loopback window
-    net_change = np.abs(observations - np.roll(observations, lbw))
+def get_curr_ker(observations, lbw=14, state=None, return_state=False):
+    #Calculate Kaufman Efficiency Ratio of each day (0 until there are lbw price changes)
+    #Pass state (last returned value when return_state=True) along with only the new days to continue
+    new_values = np.asarray(observations, dtype=float).ravel()
+    values = new_values if (state is None) else np.concatenate((state, new_values))
 
-    #Sum of absolute changes for each bar within the window
-    changes = np.abs(np.diff(observations, prepend=observations[0]))
-    absolute_changes = pd.Series(changes).rolling(window=lbw).sum().values
+    KER = np.zeros(len(values))
+    num_windows = len(values) - lbw
 
-    KER = np.divide(net_change, absolute_changes, out=np.zeros_like(net_change), where=absolute_changes != 0)
+    if (num_windows > 0):
+        #Net change over lookback window
+        net_change = np.abs(values[lbw:] - values[:-lbw])
 
-    KER = np.clip(KER, 0.0, 1.0)
+        #Sum of absolute changes for each bar within the window
+        #Each window is summed separately (no running sums) so there is no accumulated rounding error
+        changes = np.abs(np.diff(values))
+        absolute_changes = np.zeros(num_windows)
+        for k in range(lbw):
+            absolute_changes += changes[k:k+num_windows]
+
+        np.divide(net_change, absolute_changes, out=KER[lbw:], where=absolute_changes != 0)
+        KER = np.clip(KER, 0.0, 1.0)
+
+    #Only new days
+    KER = KER[len(values)-len(new_values):]
+
+    if return_state:
+        #Copy so that the state doesn't keep entire history in memory
+        return KER, values[max(len(values) - lbw, 0):].copy()
 
     return KER
+
+def get_quartiles(values):
+    #25/50/75 percentile (same as quantile() of pandas Series but much faster for small arrays); NaN when there are no values
+    if (len(values) == 0):
+        return np.nan, np.nan, np.nan
+
+    ordered = np.sort(values)
+    last = len(ordered) - 1
+    quartiles = []
+    for q in (0.25, 0.5, 0.75):
+        position = q * last
+        low = int(position)
+        fraction = position - low
+        low_val = float(ordered[low])
+        high_val = float(ordered[min(low + 1, last)])
+        diff = high_val - low_val
+        #Interpolate from the nearest side like numpy does
+        quartiles.append((low_val + diff * fraction) if (fraction < 0.5) else (high_val - diff * (1 - fraction)))
+
+    return tuple(quartiles)
 
 #Broad (market-wide) fear gauges
 #The data provider gives the list of fear gauges ({market: volatility index}; see DataProvider.get_fear_gauges())

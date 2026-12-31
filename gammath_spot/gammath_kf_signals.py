@@ -26,10 +26,20 @@ except:
     import gammath_utils as gut
 
 
+#First days of a window aren't scored as state means of a history that starts there aren't at the desired values yet
+KF_WARMUP_DAYS = 20
+
+KER_LOOKBACK_DAYS = 14
+
 def kf_state_means(observed_vals, transition_covariance=1.0, observation_covariance=1.0,
-                   initial_state_mean = 0.0, initial_state_covariance=1.0):
+                   initial_state_mean = 0.0, initial_state_covariance=1.0, state=None, return_state=False):
     """Replace pykalman to use local single dimension KER-adaptive Kalman filter that returns filtered state means
-    Just takes the 1-D Pandas series price inputs and returns 1-D np.ndarray of shape (n,)
+    Just takes the 1-D Pandas series price inputs and returns 1-D np.ndarray of shape (n,) and the KER of the last price
+
+    Can be used in two ways (values are exactly the same irrespective of how the history is divided between calls):
+      - One-time: pass entire history without state
+      - Stateful: use return_state=True to also get the state (last returned value) for the next call and
+        pass it as state along with only the new days
     """
     z = np.asarray(observed_vals, dtype=float).ravel()
     n = z.size
@@ -38,26 +48,37 @@ def kf_state_means(observed_vals, transition_covariance=1.0, observation_covaria
     R_initial = float(observation_covariance)
     state_means = np.empty(n, dtype=float)
 
-    x_prediction = float(initial_state_mean)
-    p_prediction = float(initial_state_covariance)
+    if (state is None):
+        state = {'x_est': None, 'p_est': None, 'ker': None}
 
-    KER_factor = gut.get_curr_ker(z)
-    KER_factor[:14] = 0.0
+    x_est = state['x_est']
+    p_est = state['p_est']
 
-    for t in range(n):
-        if t > 0:
+    KER_factor, ker_state = gut.get_curr_ker(z, KER_LOOKBACK_DAYS, state=state['ker'], return_state=True)
+
+    #KER is undefined for windows with a missing price: treat as noise. Otherwise, all the later state means will be undefined
+    KER_factor[np.isnan(KER_factor)] = 0.0
+
+    #Python floats are faster than numpy scalars in the loop
+    for t, (price, ker) in enumerate(zip(z.tolist(), KER_factor.tolist())):
+        if (x_est is None):
+            #The very first day
+            x_prediction = float(initial_state_mean)
+            p_prediction = float(initial_state_covariance)
+        else:
             #Predict step (best guess for new state is previous estimate. Uncertainty grows by Q)
             x_prediction = x_est
             p_prediction = p_est + Q
 
-        if np.isnan(z[t]):
+        #NaN is not equal to itself
+        if (price != price):
             x_est, p_est = x_prediction, p_prediction
         else:
             #KER factor for observation noise (high KER means low noise and low KER means high noise)
-            R = R_initial * (1.0 / (KER_factor[t] + 0.05))
+            R = R_initial * (1.0 / (ker + 0.05))
 
             #Update step
-            residual_innovation = z[t] - x_prediction
+            residual_innovation = price - x_prediction
             #residual variance = pred uncertainty + measurement noise
             s = p_prediction + R
             #Kalman gain (near 0 then trust the prediction; near 1 then trust the price)
@@ -67,224 +88,96 @@ def kf_state_means(observed_vals, transition_covariance=1.0, observation_covaria
 
         state_means[t] = x_est
 
-    return state_means, KER_factor[len(KER_factor)-1]
+    last_ker = float(KER_factor[-1]) if (n > 0) else 0.0
 
-def get_kf_state_means(tsymbol, df):
+    if return_state:
+        return state_means, last_ker, {'x_est': x_est, 'p_est': p_est, 'ker': ker_state}
 
-    kf_gscore = 0
-    kf_max_score = 0
-    kf_signals = ''
-    curr_ker = 0
-    curr_count_quantile_str = ''
-    curr_diff_quantile_str = ''
+    return state_means, last_ker
 
-    prices = df.Close
-    prices_len = len(prices)
-    sm_len = 0
+def get_quartile_points(value, quartiles, points):
+    #Points and description based on where value falls in 25, 50, 75 percentile
+    bp, mp, tp = quartiles
+    total = 0
+    quantile_str = ''
 
-    #Generate state means based on closing prices
-    if (prices_len > 0):
-        #Get the state mean and covariance
-        state_means, curr_ker = kf_state_means(df.Close)
+    if (value < mp):
+        quantile_str = 'bottom half'
 
-        #Extract state means into PD series
-        ds_sm = pd.Series(state_means)
-        sm_len = len(ds_sm)
+    if (value >= bp):
+        total += points[0]
 
-    if ((sm_len <= 0) or (prices_len <= 0)):
+    if (value >= mp):
+        total += points[1]
+        quantile_str = 'middle quantile'
+
+    if (value >= tp):
+        total += points[2]
+        quantile_str = 'top quantile'
+
+    return total, quantile_str
+
+def get_kf_state_means(tsymbol, df, state_means=None):
+    #state_means: precomputed state means of df (see TIHistory in cgptgen_tilib); computed here when not provided
+
+    if (len(df) == 0):
         raise ValueError('Incorrect length of data frame')
 
-    #Get the most recent state mean to compare with most recent price
-    last_sm = ds_sm[sm_len-1]
-    last_price = prices[prices_len-1]
+    #Get the state means based on closing prices
+    if (state_means is None):
+        state_means, curr_ker = kf_state_means(df.Close)
+    else:
+        #KER of the last day only needs the last few prices
+        curr_ker = float(gut.get_curr_ker(df.Close.to_numpy(dtype=float)[-(KER_LOOKBACK_DAYS+1):], KER_LOOKBACK_DAYS)[-1])
+
+    state_means = np.asarray(state_means, dtype=float)
+
+    if (len(state_means) != len(df)):
+        raise ValueError('Incorrect length of state means')
 
     #Use historical levels' comparison to current levels for computing buy/sell scores
-    curr_below_mean_count = 0
-    curr_above_mean_count = 0
+    prices_na = df.Close.to_numpy(dtype=float)[KF_WARMUP_DAYS:]
+    means_na = state_means[KF_WARMUP_DAYS:]
 
-    #init the below mean count series
-    kf_below_mean_count_series = np.full(sm_len, np.nan)
+    #Missing prices are counted as above mean
+    below_mean = (prices_na <= means_na)
+    is_below = False
+    curr_count = 0
+    curr_diff = 0.0
+    diffs = np.array([], dtype=float)
+    counts = np.array([], dtype=float)
 
-    #init the above mean count series
-    kf_above_mean_count_series = np.full(sm_len, np.nan)
+    if (len(prices_na) > 0):
+        is_below = bool(below_mean[-1])
 
-    kf_below_mean_count_index = 0
-    kf_above_mean_count_index = 0
+        #Historical diffs (including current) on the current side of the state mean
+        all_diffs = np.abs(prices_na - means_na)
+        curr_diff = float(all_diffs[-1])
+        diffs = all_diffs[below_mean == is_below]
+        diffs = diffs[~np.isnan(diffs)]
 
-    kf_neg_diff_index = 0
-    kf_pos_diff_index = 0
-    curr_diff = 0
+        #Lengths of consecutive days on the same side of the state mean (last one is the current one; sides alternate)
+        crossings = np.flatnonzero(below_mean[1:] != below_mean[:-1]) + 1
+        run_lengths = np.diff(np.concatenate(([0], crossings, [len(below_mean)])))
+        curr_count = int(run_lengths[-1])
+        counts = run_lengths[-3::-2] if (len(run_lengths) >= 3) else counts
 
-    #Init the -ve diff series
-    kf_neg_diff_series = np.full(sm_len, np.nan)
+    #bigger the difference could mean better price compared to mean
+    diff_points, curr_diff_quantile_str = get_quartile_points(curr_diff, gut.get_quartiles(diffs), (2, 2, 3))
+    count_points, curr_count_quantile_str = get_quartile_points(curr_count, gut.get_quartiles(counts), (1, 1, 1))
 
-    #Init the +ve diff series
-    kf_pos_diff_series = np.full(sm_len, np.nan)
-
-    #Collect historical below/above mean days and diff stats (ignoring first 20 entries as means aren't at the desired values)
-    #Numpy arrays for fast element access in the loop
-    prices_na = prices.to_numpy()
-    ds_sm_a = ds_sm.to_numpy()
-    for i in range(20, sm_len):
-
-        price = prices_na[i]
-        sm = ds_sm_a[i]
-
-        if (price <= sm):
-            #Price is below state mean
-
-            #Compute current price diff compared to state mean
-            curr_diff = (sm - price)
-
-            #Save for statistical analysis
-            kf_neg_diff_series[kf_neg_diff_index] = curr_diff
-            kf_neg_diff_index += 1
-            curr_below_mean_count += 1
-
-            #Check if previous iteration was above mean and if so update and save counts
-            if (curr_above_mean_count > 0):
-                kf_above_mean_count_series[kf_above_mean_count_index] = curr_above_mean_count
-                kf_above_mean_count_index += 1
-                curr_above_mean_count = 0
-        else:
-            #Price is above state mean
-
-            #Compute current price diff compared to state mean
-            curr_diff = (price - sm)
-
-            #Save for statistical analysis
-            kf_pos_diff_series[kf_pos_diff_index] = curr_diff
-            kf_pos_diff_index += 1
-            curr_above_mean_count += 1
-
-            #Check if previous iteration was below mean and if so update and save counts
-            if (curr_below_mean_count > 0):
-                kf_below_mean_count_series[kf_below_mean_count_index] = curr_below_mean_count
-                kf_below_mean_count_index += 1
-                curr_below_mean_count = 0
-
-    kf_neg_diff_series = pd.Series(kf_neg_diff_series).dropna()
-    kf_pos_diff_series = pd.Series(kf_pos_diff_series).dropna()
-
-    #Use current diff to factor into dip score based on which quantile it falls in
-    if (curr_below_mean_count > 0):
-
-        #Get values at 25/50/75 percentile for -ve diffs
-        bp, mp, tp = kf_neg_diff_series.quantile([0.25, 0.5, 0.75])
-
-        #bigger the difference could mean better price compared to mean
-        #scores are based on curr_diff greater than 25, 50, 75 percentile
-        if (curr_diff < mp):
-            curr_diff_quantile_str = 'bottom half'
-
-        if (curr_diff >= bp):
-            kf_gscore += 2
-
-        kf_max_score += 2
-
-        if (curr_diff >= mp):
-            kf_gscore += 2
-            curr_diff_quantile_str = 'middle quantile'
-
-        kf_max_score += 2
-
-        if (curr_diff >= tp):
-            kf_gscore += 3
-            curr_diff_quantile_str = 'top quantile'
-
-        kf_max_score += 3
-
-    else:
-
-        #Get values at 25/50/75 percentile for +ve diffs
-        bp, mp, tp = kf_pos_diff_series.quantile([0.25, 0.5, 0.75])
-
-        #bigger the difference could mean better price compared to mean
-        #scores are based on curr_diff greater than 25, 50, 75 percentile
-        if (curr_diff < mp):
-            curr_diff_quantile_str = 'bottom half'
-
-        if (curr_diff >= bp):
-            kf_gscore -= 2
-
-        kf_max_score += 2
-
-        if (curr_diff >= mp):
-            kf_gscore -= 2
-            curr_diff_quantile_str = 'middle quantile'
-
-        kf_max_score += 2
-
-        if (curr_diff >= tp):
-            kf_gscore -= 3
-            curr_diff_quantile_str = 'top quantile'
-
-        kf_max_score += 3
-
-    kf_below_mean_count_series = pd.Series(kf_below_mean_count_series).dropna()
-    kf_above_mean_count_series = pd.Series(kf_above_mean_count_series).dropna()
-
-    #Compute buy/sell scores based on where current below mean count falls in 25, 50, 75 percentile
-    if (curr_below_mean_count > 0):
-        #Get percentile values for below mean counts
-        bp, mp, tp = kf_below_mean_count_series.quantile([0.25, 0.5, 0.75])
-
-        if (curr_below_mean_count < mp):
-            curr_count_quantile_str = 'bottom half'
-
-        if (curr_below_mean_count >= bp):
-            kf_gscore += 1
-
-        kf_max_score += 1
-
-        if (curr_below_mean_count >= mp):
-            kf_gscore += 1
-            curr_count_quantile_str = 'middle quantile'
-
-        kf_max_score += 1
-
-        if (curr_below_mean_count >= tp):
-            kf_gscore += 1
-            curr_count_quantile_str = 'top quantile'
-
-        kf_max_score += 1
-
-    else:
-        #Get percentile values for above mean counts
-        bp, mp, tp = kf_above_mean_count_series.quantile([0.25, 0.5, 0.75])
-
-        if (curr_above_mean_count < mp):
-            curr_count_quantile_str = 'bottom half'
-
-        if (curr_above_mean_count >= bp):
-            kf_gscore -= 1
-
-        kf_max_score += 1
-
-        if (curr_above_mean_count >= mp):
-            kf_gscore -= 1
-            curr_count_quantile_str = 'middle quantile'
-
-        kf_max_score += 1
-
-        if (curr_above_mean_count >= tp):
-            kf_gscore -= 1
-            curr_count_quantile_str = 'top quantile'
-
-        kf_max_score += 1
+    #Below mean is a buy and above mean is a sell
+    kf_gscore = (diff_points + count_points) if is_below else -(diff_points + count_points)
+    kf_max_score = 10
 
     #Return KF state means in a dataframe for plotting charts
-    kf_df = pd.DataFrame({tsymbol: df.Close, 'KER-Adaptive Kalman Filter': ds_sm})
+    kf_df = pd.DataFrame({tsymbol: df.Close.to_numpy(), 'KER-Adaptive Kalman Filter': state_means}, index=pd.Index(df.Date))
 
     kf_grec = f'kf_gscore:{kf_gscore}/{kf_max_score}'
 
-    if (curr_below_mean_count > 0):
+    if is_below:
         kf_signals = f'KF:-ve_days:{curr_count_quantile_str},-ve_diff:{curr_diff_quantile_str},{kf_grec}'
     else:
         kf_signals = f'KF:+ve_days:{curr_count_quantile_str},+ve_diff:{curr_diff_quantile_str},{kf_grec}'
-
-
-    # Set date as index
-    kf_df = kf_df.set_index(df.Date)
 
     return kf_df, kf_gscore, kf_max_score, kf_signals, curr_ker

@@ -33,8 +33,8 @@ from functools import lru_cache
 #    #Need first column with all 1s
 #    return np.column_stack([np.ones(len(x)), x])
 
-#cache and reuse same length array (help during backtesting)
-@lru_cache(maxsize=1)
+#cache and reuse same length arrays (help during backtesting; 1y and 5y are used for each day)
+@lru_cache(maxsize=4)
 def centered_x_and_sq_d_sum(n):
     """(x-mean_x) and sum of squares for x=0 to (n-1) """
     x_centered = np.arange(n, dtype=float) - (n-1) / 2.0
@@ -83,6 +83,15 @@ class local_OLS:
         return self
 
 
+def get_residual_stats(resid):
+    #Current diff from the line and 25/50/75 percentile of diffs on the same side of the line
+    if (resid[-1] <= 0):
+        diffs = -resid[resid <= 0]
+    else:
+        diffs = resid[resid > 0]
+
+    return abs(resid[-1]), gut.get_quartiles(diffs)
+
 def get_ols_signals(tsymbol, df, path):
 
     mtdpy, mtd5y = gut.get_min_trading_days()
@@ -116,32 +125,15 @@ def get_ols_signals(tsymbol, df, path):
     #Model last 5 years data
     model = local_OLS(y_vals).fit()
 
-    #Get yprediction to plot the 1y OLS line along with the price chart
-    y1_predictions = model_1y.fittedvalues
-
-    y1_predictions_len = len(y1_predictions)
-
     #Get yprediction to plot the 5y OLS line along with price chart
     y_predictions = model.fittedvalues
 
-    y_predictions_len = len(y_predictions)
+    if ((len(y_predictions) != prices_len) or (len(model.resid) != prices_len)):
+        raise RuntimeError('Price data and prediction data length mismatched')
 
-    #pd dataframe for 1Y predictions. Will need all elements in same size so need to fill in nan elsewhere
-    y1_series = pd.Series(np.nan, pd.RangeIndex(prices_len))
-
-    #Set the dtype for next step
-    y1_predictions = pd.Series(y1_predictions, dtype='float64')
-
-    #Put the 1y predictions in right place
-    y1_series[len(y1_series)-y1_predictions_len:] = y1_predictions
-
-    #Get the 1y residual values
-    resid_1y = model_1y.resid
-    resid_1y_len = len(resid_1y)
-
-    #Get the 5y residual values
-    resid_5y = model.resid
-    resid_5y_len = len(resid_5y)
+    #1Y predictions to plot along with the price chart. Will need all elements in same size so need to fill in nan elsewhere
+    y1_predictions = np.full(prices_len, np.nan)
+    y1_predictions[-index_1y:] = model_1y.fittedvalues
 
     #Get the R2 value for determining goodness-of-fit for 1y OLS
     fit_score_1y = round(model_1y.rsquared, 3)
@@ -167,87 +159,13 @@ def get_ols_signals(tsymbol, df, path):
     else:
         slope_sign_5y = '+ve'
 
-    curr_1y_pdiff = 0
-    curr_1y_ndiff = 0
-    curr_1y_diff = 0
-    residual_1y = 0
-    bp_1y = 0
-    mp_1y = 0
-    tp_1y = 0
+    #Last residuals
+    residual_1y = model_1y.resid[-1]
+    residual_5y = model.resid[-1]
 
-    curr_5y_pdiff = 0
-    curr_5y_ndiff = 0
-    curr_5y_diff = 0
-    residual_5y = 0
-    bp_5y = 0
-    mp_5y = 0
-    tp_5y = 0
-
-    ls_1y_ndiff_series = np.full(resid_1y_len, np.nan)
-    ls_1y_ndiff_count_index = 0
-
-    ls_1y_pdiff_series = np.full(resid_1y_len, np.nan)
-    ls_1y_pdiff_count_index = 0
-
-    ls_5y_ndiff_series = np.full(resid_5y_len, np.nan)
-    ls_5y_ndiff_count_index = 0
-
-    ls_5y_pdiff_series = np.full(resid_5y_len, np.nan)
-    ls_5y_pdiff_count_index = 0
-
-    #Get info on biggest 1y diff
-    for i in range(resid_1y_len):
-        residual_1y = resid_1y[i]
-
-        if (residual_1y <= 0):
-            curr_1y_ndiff = abs(residual_1y)
-            ls_1y_ndiff_series[ls_1y_ndiff_count_index] = curr_1y_ndiff
-            ls_1y_ndiff_count_index += 1
-        else:
-            curr_1y_pdiff = residual_1y
-            ls_1y_pdiff_series[ls_1y_pdiff_count_index] = curr_1y_pdiff
-            ls_1y_pdiff_count_index += 1
-
-    ls_1y_ndiff_series = pd.Series(ls_1y_ndiff_series).dropna(how='all')
-    ls_1y_pdiff_series = pd.Series(ls_1y_pdiff_series).dropna(how='all')
-
-    if (residual_1y <= 0):
-        #Get 1y percentile values for -ve residuals
-        bp_1y, mp_1y, tp_1y = ls_1y_ndiff_series.quantile([0.25, 0.5, 0.75])
-        curr_1y_diff = curr_1y_ndiff
-    else:
-        #Get 1y percentile values for +ve residuals
-        bp_1y, mp_1y, tp_1y = ls_1y_pdiff_series.quantile([0.25, 0.5, 0.75])
-        curr_1y_diff = curr_1y_pdiff
-
-    #Get info on biggest 5y diff
-    if ((prices_len != y_predictions_len) or (prices_len != len(resid_5y))):
-        raise RuntimeError('Price data and prediction data length mismatched')
-    else:
-        for i in range(prices_len):
-            residual_5y = resid_5y[i]
-
-            if (residual_5y <= 0):
-                curr_5y_ndiff = abs(residual_5y)
-                ls_5y_ndiff_series[ls_5y_ndiff_count_index] = curr_5y_ndiff
-                ls_5y_ndiff_count_index += 1
-            else:
-                curr_5y_pdiff = residual_5y
-                ls_5y_pdiff_series[ls_5y_pdiff_count_index] = curr_5y_pdiff
-                ls_5y_pdiff_count_index += 1
-
-    ls_5y_ndiff_series = pd.Series(ls_5y_ndiff_series).dropna(how='all')
-    ls_5y_pdiff_series = pd.Series(ls_5y_pdiff_series).dropna(how='all')
-
-    if (residual_5y <= 0):
-        #Get 5y percentile values for -ve residuals
-        bp_5y, mp_5y, tp_5y = ls_5y_ndiff_series.quantile([0.25, 0.5, 0.75])
-        curr_5y_diff = curr_5y_ndiff
-    else:
-        #Get 5y percentile values for +ve residuals
-        bp_5y, mp_5y, tp_5y = ls_5y_pdiff_series.quantile([0.25, 0.5, 0.75])
-        curr_5y_diff = curr_5y_pdiff
-
+    #Get percentile values of residuals on the same side of the line as the last one
+    curr_1y_diff, (bp_1y, mp_1y, tp_1y) = get_residual_stats(model_1y.resid)
+    curr_5y_diff, (bp_5y, mp_5y, tp_5y) = get_residual_stats(model.resid)
 
     #Best fit-score is 1; Using 0.9-1.0 as good fit (5y or 1y)
     fits_1y = ((fit_score_1y <= 1) and (fit_score_1y >= 0.9))
@@ -342,7 +260,7 @@ def get_ols_signals(tsymbol, df, path):
         curr_diff_sign = '+ve'
 
     #Return OLS lines data in a dataframe for plotting charts
-    ols_df = pd.DataFrame({tsymbol: df.Close.to_numpy(), 'OLS': y_predictions, 'OLS_1Y': y1_series})
+    ols_df = pd.DataFrame({tsymbol: df.Close.to_numpy(), 'OLS': y_predictions, 'OLS_1Y': y1_predictions})
 
     ols_grec = f'ols_gscore:{ols_gscore}/{ols_max_score}'
 
