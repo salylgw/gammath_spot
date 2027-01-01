@@ -99,13 +99,20 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
 
     last_buy_5y_price_ratio = 0
 
+    #Numpy arrays for fast element access in the loop
+    sh_gscores_na = df.SH_gScore.to_numpy()
+    closing_prices_na = df.Close.to_numpy()
+    tpc5y_na = df.TPC5Y.to_numpy()
+    local_sr_na = df.LSR.to_numpy()
+    cecs_na = df.CECS.to_numpy()
+
     for i in range(2, history_len):
-        curr_sh_gscore = df.SH_gScore[i]
-        prev_closing_price = df.Close[i-1]
-        curr_closing_price = df.Close[i]
-        curr_tpc5y = df.TPC5Y[i]
-        curr_local_sr = df.LSR[i]
-        curr_cecs = df.CECS[i]
+        curr_sh_gscore = sh_gscores_na[i]
+        prev_closing_price = closing_prices_na[i-1]
+        curr_closing_price = closing_prices_na[i]
+        curr_tpc5y = tpc5y_na[i]
+        curr_local_sr = local_sr_na[i]
+        curr_cecs = cecs_na[i]
 
         #Use this ratio to compare
         curr_5y_price_ratio = (curr_tpc5y/curr_closing_price)
@@ -121,7 +128,7 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
             single_day_rising = (curr_closing_price > prev_closing_price)
 
             #Check if rising for two concecutive days
-            consec_two_days_rising = (single_day_rising and (prev_closing_price > df.Close[i-2]))
+            consec_two_days_rising = (single_day_rising and (prev_closing_price > closing_prices_na[i-2]))
 
             # For brevity, we only want to buy when price is in the "buy zone" and  below our current average price
             if (total_shares and (curr_closing_price > avg_price)):
@@ -184,7 +191,7 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
         single_day_falling = (curr_closing_price < prev_closing_price)
 
         #Check if price has fallen for two consecutive days
-        consec_two_days_falling = (single_day_falling and (prev_closing_price < df.Close[i-2]))
+        consec_two_days_falling = (single_day_falling and (prev_closing_price < closing_prices_na[i-2]))
 
         #Check for premium level
         if (((curr_sh_gscore <= MIN_SH_PREMIUM_LEVEL) and total_shares) or marked_for_sell):
@@ -381,12 +388,17 @@ class GBT:
             df_gscores_history = pd.read_csv(path / f'{tsymbol}_micro_gscores.csv', index_col='Unnamed: 0')
 
             #Just double check data is consistent before backtesting
+            #Numpy arrays for fast element access in the loop
+            gscores_dates_na = df_gscores_history.Date.to_numpy()
+            gscores_closing_prices_na = df_gscores_history.Close.to_numpy()
+            dates_na = df.Date.to_numpy()
+            closing_prices_na = df.Close.to_numpy()
             for i in range(len(df)):
-                if (df_gscores_history.Date[i] != df.Date[i].split(' ')[0]):
+                if (gscores_dates_na[i] != dates_na[i].split(' ')[0]):
                     print(f'{tsymbol}: gScores and Price history date mismatched at index {i}')
                     raise ValueError('gScores and price history date mismatched')
 
-                diff_abs = round(abs(df_gscores_history.Close[i] - df.Close[i]), 3)
+                diff_abs = round(abs(gscores_closing_prices_na[i] - closing_prices_na[i]), 3)
                 if (diff_abs > 0.001):
                     print(f'{tsymbol}: gScores and Price history closing price mimatch at index: {i}')
                     print(f'{tsymbol}: Suggest deleting tickers dir and rerun the toolset starting with the scraper')
