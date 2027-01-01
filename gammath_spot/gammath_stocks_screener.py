@@ -94,7 +94,7 @@ def main():
 
     """
     Main function to screen stocks for buy criteria based on micro-gScores.
-    The screened list is saved in tickers/screened_watchlist.csv.
+    The screened list is saved in screened_watchlist.csv in the current working directory (next to tickers).
     """
 
     try:
