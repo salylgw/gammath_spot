@@ -161,7 +161,7 @@ The GUI is self-explanatory: it lets you run the tools, manage watchlists, run s
 |-----------|-------------|
 | `gammath_scraper sample_watchlist.csv > log_scraper.txt` | `python gammath_stocks_data_scraper.py sample_watchlist.csv > log_scraper.txt` |
 
-The scraped and formatted data, along with a reference `SP500_watchlist.csv` based on the S&P 500, is saved in the `tickers` subdirectory. **Running the scraper is required before using any of the other tools.**
+The scraped and formatted data is saved in the `tickers` subdirectory. A reference `SP500_watchlist.csv` based on the S&P 500 is saved in the directory from which you run the tools (next to `tickers`). **Running the scraper is required before using any of the other tools.**
 
 #### 2. Analyze and score
 
@@ -200,7 +200,7 @@ Analysis and scoring results are saved in the `tickers` and `tickers/<ticker-sym
 
 Screens stocks based on the current-information micro-gScores computed by the scorer: the **fundamental analysis** (`FAST`) and **options analysis** (`Options`) micro-gScores. The minimum value for each micro-gScore is specified in `screener.csv`, and every stock in the `tickers` directory that meets both minimums is included in the results. Run the scraper and scorer first.
 
-- **`tickers/screened_watchlist.csv`**: The screened list of stocks, which can also be used as a watchlist for the other tools.
+- **`screened_watchlist.csv`** (in the directory from which you run the tools, next to `tickers`): The screened list of stocks, which can also be used as a watchlist for the other tools.
 
 #### 5. Generate gScore history
 
