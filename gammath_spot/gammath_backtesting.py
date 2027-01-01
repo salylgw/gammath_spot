@@ -26,12 +26,19 @@ __copyright__ = 'Copyright (c) 2021-Present, Salyl Bhagwat, Gammath Works'
 # GBACKTESTER.launch_backtester_thread()). Without one, get_default_backtester() is used: Backtester, i.e. the basic
 # strategy in run_basic_backtest().
 #
+# A backtester does two independent things, each of which can be overridden without changing the other:
+#  - Evaluate past performance: backtest(). To change only some of the buy/sell/quantity decisions, subclass TradingRules
+#    and return it from get_rules(); the cash, position and results bookkeeping of run_basic_backtest() is reused.
+#  - Today's actions: generate_actions() for each stock (in the same process, after its backtest) and
+#    save_todays_actions() once at the end for all stocks. By default today's actions are the trades that the backtests
+#    made today. They can come from a different algorithm than the one used to evaluate past performance.
+#
 # Backtester requirements:
 #  - Instances must be picklable: the backtester runs one process per ticker (spawn start method) and the
 #    backtester is pickled into each process. Keep only plain configuration as state.
 #  - backtest() saves its results to <tickers dir>/<ticker>/<ticker>_gtrades_stats_<term>_<risk_appetite>_risk_appetite.csv
 #    (columns: gut.get_trading_bt_columns()) for each term (short_term, long_term) and risk appetite (medium, high):
-#    the backtester's summary of today's actions reads them.
+#    the default save_todays_actions() reads them.
 
 import sys
 from pathlib import Path
@@ -52,12 +59,132 @@ MIN_SH_PREMIUM_LEVEL = -0.5
 NEUTRAL_SH_LEVEL = 0.0
 MIN_SH_DISCOUNT_LEVEL = 0.5
 
+class TradingDay:
+    """
+    What the trading rules (see TradingRules) can use to decide on a day. Updated by the backtest for each day.
+    Everything is as of the close of that day: rules must not use rows of df after index i (future data).
+    """
+
+    def __init__(self, df, term, risk_appetite, trading_days_per_year):
+        #All the micro-gScores history and index of the day in it (e.g. for columns that aren't below)
+        self.df = df
+        self.i = 0
+        self.term = term
+        self.risk_appetite = risk_appetite
+        self.trading_days_per_year = trading_days_per_year
+
+        #gScores and prices of the day
+        self.sh_gscore = 0
+        self.local_sr = 0
+        self.cecs = 0
+        self.price = 0
+        self.single_day_rising = False
+        self.consec_two_days_rising = False
+        self.single_day_falling = False
+        self.consec_two_days_falling = False
+        #Ratio of conjectured 5Y price to the price and its value at the last buy
+        self.price_ratio_5y = 0
+        self.last_buy_price_ratio_5y = 0
+
+        #Position and cash
+        self.total_shares = 0
+        self.avg_price = 0
+        self.total_cost = 0
+        self.total_cash = 0         #Value of the position
+        self.profit_pct = 0
+        self.days_held = 0
+        self.remaining_cash = 0
+        self.buy_block_num = 0
+        self.marked_for_buy = False
+        self.marked_for_sell = False
+
+class TradingRules:
+    """
+    Buy, sell and quantity decisions of the basic strategy. Subclass and override any of these to change that decision only.
+    day: TradingDay
+    """
+
+    def is_buy_zone(self, day):
+        #Look for discount zone entry or if it is still in the "buy zone"
+        return ((day.sh_gscore >= MIN_SH_DISCOUNT_LEVEL) or (day.marked_for_buy and (day.sh_gscore >= NEUTRAL_SH_LEVEL)))
+
+    def is_sell_zone(self, day):
+        #Check for premium level. Only called when there is a position; once in the sell zone it stays there until it is sold or
+        #the buy zone is entered
+        return (day.sh_gscore <= MIN_SH_PREMIUM_LEVEL)
+
+    def should_buy(self, day):
+        #Called when in the "buy zone". Whether there is enough cash is checked separately
+
+        # For brevity, we only want to buy when price is in the "buy zone" and  below our current average price
+        if (day.total_shares and (day.price > day.avg_price)):
+            return False
+
+        #higher trading risk so relaxed condition for buy when in "buy zone"
+        rising = day.single_day_rising if (day.risk_appetite == 'high') else day.consec_two_days_rising
+
+        #Buy quantity is managed better when news analysis is done
+        #This is a conservative approach in the absence of that
+        return (rising and (day.cecs >= 0.5))
+
+    def get_buy_quantity(self, day):
+        #Called when there is enough cash for at least one share. The quantity is limited to what the cash can buy
+        if (day.total_shares):
+            return gut.get_nth_fib(day.buy_block_num)
+
+        #First buy is fib(1), so next buy uses fib(2)
+        return 1
+
+    def should_sell(self, day):
+        #Called when in the "sell zone". All the shares are sold
+
+        #Check if in profit
+        if (day.total_cost >= day.total_cash):
+            return False
+
+        #Check if falling after a multi-day run or fallen for two consecutive days
+        if (not day.consec_two_days_falling):
+            return False
+
+        high_risk = (day.risk_appetite == 'high')
+
+        if (day.term == 'short_term'):
+            #For short-term: just sell if flat or -ve slope for support line or OLS shows downward trend
+            return (high_risk or (day.local_sr <= -0.5))
+
+        if (day.term == 'long_term'):
+            #For long-term, we need more checks if risk_appetite is not high
+            if ((day.local_sr <= -0.5) or (day.cecs <= -0.5) or high_risk): #Check not too much room to rise
+                #If we already doubled then just sell irrespective of holding period
+                if (day.profit_pct > 100):
+                    return True
+
+                #If it doesn't seem to be doubling in 5 years and if our buy-time 5y price ratio is higher than current 5y price ratio then sell
+                if ((day.price_ratio_5y < 2) and (day.price_ratio_5y < day.last_buy_price_ratio_5y)):
+                    return True
+
+                #If it is < 5% then it is perhaps not going very far
+                if (day.profit_pct < 5):
+                    return True
+
+                #Check approx. number of years we've been holding
+                num_years = day.days_held/day.trading_days_per_year
+                # we tend to give it at least 3 years to perform
+                # If it is not showing at least 20% return per year then sell
+                return ((num_years >= 3) and (day.profit_pct < (num_years*20)))
+
+        return False
+
 #Following is a basic example of writing your own strategy for backtesting
 #This is provided as an example to show one of the ways to do it
 #Remember, sell criteria is subjective. The methods shown here could be a way out of a position if one decides to get out; It is not meant to be mandatory sell decision. If one is confident of long-term prospects and if the stock does actually do well then perhaps buy and hold might turn out to be the best strategy
 #It is generally expected that in reality, execution of gScore-based strategy would be better than what is used in backtesting since backtesting strategy does not account for news analysis and current information that is used in decision-making. As described in the guidelines, one would check the news before making buy/sell decisions
 #This basic example is for short-/long-term and medium-/high-risk trades
-def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
+#rules: TradingRules instance (buy, sell and quantity decisions; default: the basic strategy's)
+def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash, rules=None):
+
+    if rules is None:
+        rules = TradingRules()
 
     mtdpy, mtd5y = gut.get_min_trading_days()
 
@@ -66,25 +193,12 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
 
     history_len = len(df)
 
-    total_shares = 0
-    total_cost = 0
-    total_cash = 0
-    remaining_cash = max_cash
-    avg_price = 0
+    day = TradingDay(df, term, risk_appetite, mtdpy)
+    day.remaining_cash = max_cash
     transactions_count = 0
-    days_held = 0
-    num_years = 0
     profit = 0
-    profit_pct = 0
-    buy_q = 0
-    marked_for_buy = False
-    marked_for_sell = False
-    buy_now = False
-    sell_now = False
-    buy_block_num = 0
     cycle = ''
     note = ''
-    sp500_comp_string = ''
     sci_note = ''
     pp_note = ''
     ever_ran_out_of_cash = False
@@ -97,8 +211,6 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
     #Instantiate GUTILS class
     gutils = gut.GUTILS()
 
-    last_buy_5y_price_ratio = 0
-
     #Numpy arrays for fast element access in the loop
     sh_gscores_na = df.SH_gScore.to_numpy()
     closing_prices_na = df.Close.to_numpy()
@@ -107,167 +219,108 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
     cecs_na = df.CECS.to_numpy()
 
     for i in range(2, history_len):
-        curr_sh_gscore = sh_gscores_na[i]
         prev_closing_price = closing_prices_na[i-1]
         curr_closing_price = closing_prices_na[i]
-        curr_tpc5y = tpc5y_na[i]
-        curr_local_sr = local_sr_na[i]
-        curr_cecs = cecs_na[i]
+
+        day.i = i
+        day.price = curr_closing_price
+        day.sh_gscore = sh_gscores_na[i]
+        day.local_sr = local_sr_na[i]
+        day.cecs = cecs_na[i]
 
         #Use this ratio to compare
-        curr_5y_price_ratio = (curr_tpc5y/curr_closing_price)
+        day.price_ratio_5y = (tpc5y_na[i]/curr_closing_price)
 
-        #Look for discount zone entry or if it is still in the "buy zone"
-        if (((curr_sh_gscore >= MIN_SH_DISCOUNT_LEVEL) or (marked_for_buy and (curr_sh_gscore >= NEUTRAL_SH_LEVEL)))):
+        #Check if rising for at least a day and for two consecutive days
+        day.single_day_rising = (curr_closing_price > prev_closing_price)
+        day.consec_two_days_rising = (day.single_day_rising and (prev_closing_price > closing_prices_na[i-2]))
 
-            marked_for_sell = False
-            marked_for_buy = True
-            buy_now = False
+        #Check if price has fallen for one day and for two consecutive days
+        day.single_day_falling = (curr_closing_price < prev_closing_price)
+        day.consec_two_days_falling = (day.single_day_falling and (prev_closing_price < closing_prices_na[i-2]))
 
-            #Check if rising for at least a day
-            single_day_rising = (curr_closing_price > prev_closing_price)
+        if (rules.is_buy_zone(day)):
+            day.marked_for_sell = False
+            day.marked_for_buy = True
+            buy_q = 0
 
-            #Check if rising for two concecutive days
-            consec_two_days_rising = (single_day_rising and (prev_closing_price > closing_prices_na[i-2]))
+            if (rules.should_buy(day)):
+                if (day.remaining_cash >= curr_closing_price):
+                    buy_q = min(rules.get_buy_quantity(day), day.remaining_cash//curr_closing_price)
+                else:
+                    ever_ran_out_of_cash = True
+                    result_note = failure_note
 
-            # For brevity, we only want to buy when price is in the "buy zone" and  below our current average price
-            if (total_shares and (curr_closing_price > avg_price)):
-                buy_now = False
-            elif (single_day_rising):
-                if (risk_appetite == 'high'):
-                    #higher trading risk so relaxed condition for buy when in "buy zone"
-                    buy_now = True
-                elif (consec_two_days_rising):
-                    buy_now = True
+            if (buy_q > 0):
+                #First buy is fib(1), so next buy uses fib(2)
+                day.buy_block_num = (day.buy_block_num + 1) if (day.total_shares) else 2
 
-            if (buy_now):
-                if (curr_cecs >= 0.5):
-                    #Buy quantity is managed better when news analysis is done
-                    #This is a conservative approach in the absence of that
-                    if (remaining_cash >= curr_closing_price):
-                        if (total_shares):
-                            buy_q = min(gut.get_nth_fib(buy_block_num), remaining_cash//curr_closing_price)
-                            buy_block_num += 1
-                        else:
-                            #First buy is fib(1), so next buy uses fib(2)
-                            buy_q = 1
-                            buy_block_num = 2
+                #Update remaining cash
+                day.remaining_cash -= (buy_q*curr_closing_price)
 
-                        #Update remaining cash
-                        remaining_cash -= (buy_q*curr_closing_price)
-                    else:
-                        buy_q = 0
-                        ever_ran_out_of_cash = True
-                        result_note = failure_note
-
-            if (buy_q):
                 #Save this for comparison during sell-side check
-                last_buy_5y_price_ratio = curr_5y_price_ratio
+                day.last_buy_price_ratio_5y = day.price_ratio_5y
 
                 #Mimic a buy order
-                total_shares += buy_q
-                total_cost += (curr_closing_price*buy_q)
+                day.total_shares += buy_q
+                day.total_cost += (curr_closing_price*buy_q)
                 df_transactions.loc[transactions_count, "Date"] = df.Date[i].split(' ')[0]
                 df_transactions.loc[transactions_count, "Price"] = round(curr_closing_price, 3)
                 df_transactions.loc[transactions_count, "Action"] = 'BUY'
                 df_transactions.loc[transactions_count, "Quantity"] = buy_q
-                avg_price = total_cost/total_shares
-                df_transactions.loc[transactions_count, "Avg_Price"] = round(avg_price, 3)
+                day.avg_price = day.total_cost/day.total_shares
+                df_transactions.loc[transactions_count, "Avg_Price"] = round(day.avg_price, 3)
                 transactions_count += 1
-                buy_q = 0
         else:
-            marked_for_buy = False
-            buy_now = False
-            buy_block_num = 1
+            day.marked_for_buy = False
+            day.buy_block_num = 1
 
 
-        if (total_shares):
+        if (day.total_shares):
             #Check ongoing return
-            total_cash = (total_shares * curr_closing_price)
-            profit = (total_cash - total_cost)
-            profit_pct = round(((profit*100)/total_cost), 3)
+            day.total_cash = (day.total_shares * curr_closing_price)
+            profit = (day.total_cash - day.total_cost)
+            day.profit_pct = round(((profit*100)/day.total_cost), 3)
 
-        #Check if price has fallen for one day
-        single_day_falling = (curr_closing_price < prev_closing_price)
+            if (day.marked_for_sell or rules.is_sell_zone(day)):
+                day.marked_for_buy = False
+                day.marked_for_sell = True
 
-        #Check if price has fallen for two consecutive days
-        consec_two_days_falling = (single_day_falling and (prev_closing_price < closing_prices_na[i-2]))
-
-        #Check for premium level
-        if (((curr_sh_gscore <= MIN_SH_PREMIUM_LEVEL) and total_shares) or marked_for_sell):
-            marked_for_buy = False
-            marked_for_sell = True
-            sell_now = False
-            #Check if in profit
-            if (total_cost < total_cash):
-                #Check if falling after a multi-day run or fallen for two consecutive days
-                if (consec_two_days_falling):
-                    if (term == 'short_term'):
-                        if (risk_appetite == 'high'):
-                            sell_now = True
-                        else:
-                            #For short-term: just sell if flat or -ve slope for support line or OLS shows downward trend
-                            if (curr_local_sr <= -0.5):
-                                sell_now = True
-                    elif (term == 'long_term'):
-                        #For long-term, we need more checks if risk_appetite is not high
-                        if ((curr_local_sr <= -0.5) or (curr_cecs <= -0.5) or (risk_appetite == 'high')): #Check not too much room to rise
-                            #If we already doubled then just sell irrespective of holding period
-                            if (profit_pct > 100):
-                                sell_now = True
-                            elif ((curr_5y_price_ratio < 2) and (curr_5y_price_ratio < last_buy_5y_price_ratio)):
-                                #If it doesn't seem to be doubling in 5 years and if our buy-time 5y price ratio is higher than current 5y price ratio then sell
-                                sell_now = True
-                            else:
-                                #If it is < 5% then it is perhaps not going very far
-                                if (profit_pct < 5):
-                                    sell_now = True
-                                else:
-                                    #Check approx. number of years we've been holding
-                                    num_years = days_held/mtdpy
-                                    # we tend to give it at least 3 years to perform
-                                    if (num_years >= 3):
-                                        # If it is not showing at least 20% return per year then sell
-                                        if (profit_pct < (num_years*20)):
-                                            sell_now = True
-
-                if (sell_now):
+                if (rules.should_sell(day)):
                     #Mimic a sell order
                     df_transactions.loc[transactions_count, "Date"] = df.Date[i].split(' ')[0]
                     df_transactions.loc[transactions_count, "Price"] = round(curr_closing_price, 3)
                     df_transactions.loc[transactions_count, "Action"] = 'SELL'
-                    df_transactions.loc[transactions_count, "Quantity"] = total_shares
-                    df_transactions.loc[transactions_count, "Avg_Price"] = round(avg_price, 3)
+                    df_transactions.loc[transactions_count, "Quantity"] = day.total_shares
+                    df_transactions.loc[transactions_count, "Avg_Price"] = round(day.avg_price, 3)
                     df_transactions.loc[transactions_count, "Profit"] = round(profit, 3)
-                    df_transactions.loc[transactions_count, "Days_Held"] = days_held
+                    df_transactions.loc[transactions_count, "Days_Held"] = day.days_held
 
                     #profit percentage
-                    df_transactions.loc[transactions_count, "Return_Pct"] = profit_pct
+                    df_transactions.loc[transactions_count, "Return_Pct"] = day.profit_pct
 
                     #Get actual return for S&P500 for the same duration
-                    start_date = df.Date[i-days_held].split(' ')[0]
+                    start_date = df.Date[i-day.days_held].split(' ')[0]
                     end_date = df.Date[i].split(' ')[0]
                     actual_sp500_return = gutils.get_sp500_actual_return(start_date, end_date)
 
                     #Compare this return vs benchmark return side-by-side for same duration
                     df_transactions.loc[transactions_count, "SP500_Pct"] = actual_sp500_return
                     transactions_count += 1
-                    total_shares = 0
-                    total_cost = 0
-                    days_held = 0
-                    avg_price = 0
+                    day.total_shares = 0
+                    day.total_cost = 0
+                    day.days_held = 0
+                    day.avg_price = 0
                     profit = 0
-                    total_cash = 0
-                    remaining_cash = max_cash
+                    day.total_cash = 0
+                    day.remaining_cash = max_cash
                     result_note = success_note
-                    marked_for_sell = 0
-                    sell_now = False
-                    sp500_comp_string = ''
+                    day.marked_for_sell = False
         else:
-            marked_for_sell = False
+            day.marked_for_sell = False
 
-        if (total_shares):
-            days_held += 1
+        if (day.total_shares):
+            day.days_held += 1
 
 
     #Add note for current info as it shows current environment is deemed +ve or -ve
@@ -281,16 +334,16 @@ def run_basic_backtest(df, path, tsymbol, term, risk_appetite, max_cash):
     df_transactions.loc[transactions_count, "Last_Price"] = round(curr_closing_price, 3)
 
     #Check current stage (buy/sell/hold cycle) of our strategy execution
-    if (marked_for_buy):
+    if (day.marked_for_buy):
         cycle = 'Buy_cycle'
-    elif (marked_for_sell):
+    elif (day.marked_for_sell):
         cycle = 'Sell_cycle'
     else:
         cycle = 'Hold_cycle'
 
-    if (total_shares):
-        df_transactions.loc[transactions_count, "Days_Held"] = days_held
-        df_transactions.loc[transactions_count, "Return_Pct"] = profit_pct
+    if (day.total_shares):
+        df_transactions.loc[transactions_count, "Days_Held"] = day.days_held
+        df_transactions.loc[transactions_count, "Return_Pct"] = day.profit_pct
 
     try:
         #Get projected price
@@ -339,6 +392,12 @@ class Backtester:
     def get_name(self):
         return self.name or type(self).__name__
 
+    def get_rules(self, term, risk_appetite):
+        """
+        Buy, sell and quantity decisions (TradingRules instance) used by the default backtest().
+        """
+        return TradingRules()
+
     def backtest(self, df, path, tsymbol):
         """
         Backtest the strategy on the stock and save the results (see module comments).
@@ -351,7 +410,25 @@ class Backtester:
         """
         for risk_appetite in BACKTEST_RISK_APPETITES:
             for term in BACKTEST_TERMS:
-                run_basic_backtest(df, path, tsymbol, term, risk_appetite, BACKTEST_MAX_CASH)
+                run_basic_backtest(df, path, tsymbol, term, risk_appetite, BACKTEST_MAX_CASH,
+                                   self.get_rules(term, risk_appetite))
+
+    def generate_actions(self, df, path, tsymbol):
+        """
+        Today's actions for the stock. Called (with the same arguments) in the stock's process after backtest().
+        Save them in the stock's data directory so that save_todays_actions(), which runs in the parent process, can read them.
+
+        Default: nothing to do as today's actions are the backtests' last trades (see save_todays_actions()).
+        """
+        return
+
+    def save_todays_actions(self, symbols):
+        """
+        Save today's actions of all stocks in <tickers dir>/Todays_Actions.csv. Called once after all stocks are done.
+
+        Default: the trades that the backtests (<ticker>_gtrades_stats_*.csv) made today.
+        """
+        gut.GUTILS().summarize_todays_actions(symbols)
 
 
 def get_default_backtester():
@@ -410,3 +487,6 @@ class GBT:
 
         #Run the backtesting strategy (plug-in; see Backtester)
         self.backtester.backtest(df_gscores_history, path, tsymbol)
+
+        #Today's actions (by default there is nothing more to do)
+        self.backtester.generate_actions(df_gscores_history, path, tsymbol)

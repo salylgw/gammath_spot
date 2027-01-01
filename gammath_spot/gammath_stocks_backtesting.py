@@ -64,11 +64,8 @@ def run_backtester(sf_name, info_queue, backtester=None):
         #One process per ticker symbol
         gut.run_tickers_in_parallel(symbols, rows_count, do_ticker_backtest, (backtester,), info_queue, 'Backtester', TIMEOUT)
 
-        #Instantiate GUTILS class
-        gutils = gut.GUTILS()
-
-        #Summarize today's actions
-        gutils.summarize_todays_actions(symbols)
+        #Save today's actions
+        backtester.save_todays_actions(symbols)
 
         #Update progress bar (if any)
         gut.send_msg_to_gui_if_thread(info_queue, 'Backtester', (rows_count+1))

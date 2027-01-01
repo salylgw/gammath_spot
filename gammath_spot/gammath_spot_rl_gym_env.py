@@ -66,6 +66,7 @@ MAX_DOLLARS_PER_STOCK = 10000
 TEST_TRADING_DAYS = mtdpy
 MAX_TRAINING_EPISODES = 1000
 
+#Default number of days ahead that the agent looks for profit (see SPOTSettings.horizon_days)
 #Discount horizon in trading days (~3 months); effective horizon is 1/(1-GAMMA)
 #Longer horizons (e.g. ~1 year) make DQN training less stable without additional stabilizers
 GAMMA_HORIZON_DAYS = 63
@@ -84,6 +85,82 @@ NON_FEATURE_COLUMNS = ['Date', 'Close', 'TPC5Y', 'Probability']
 INCOMPLETE_NOTE = 'Sell not completed: no profitable sell signal by end of period (news/business conditions may not have allowed completion)'
 #Fewer swings than this in gScores history makes swing timing statistics unreliable
 MIN_RELIABLE_SWINGS = 3
+
+class SPOTSettings:
+    """
+    What can be different in another version of the simulator, without changing this file: subclass, override what's different
+    and pass an instance to run_simulator() (or main()). Without one, get_default_settings() is used.
+
+    Instances must be picklable (tickers are trained in parallel, each in its own process started with spawn), so the
+    subclass must be at module level and have only plain configuration as state.
+    """
+
+    #Models are saved with this name so that differently configured versions don't use each other's. Default has no name
+    name = ''
+
+    #Bump this in a subclass when its features, rules or rewards change so that saved models get retrained
+    model_version = RL_MODEL_VERSION
+
+    #Number of trading days ahead that the agent looks for profit: rewards further away than this count for little.
+    #It's not a deadline by which the profit must be made. Saved models get retrained when this changes
+    horizon_days = GAMMA_HORIZON_DAYS
+
+    #Trading profiles to train and run
+    trading_profiles = trading_profiles
+
+    #Micro gScores columns that aren't used as features
+    non_feature_columns = NON_FEATURE_COLUMNS
+
+    #Names of features in addition to the micro gScores (see get_extra_features)
+    extra_feature_names = ()
+
+    def get_gamma(self):
+        #Discount per trading day
+        if (self.horizon_days < 1):
+            raise ValueError(f'Invalid horizon: {self.horizon_days} days')
+        return 1 - (1/self.horizon_days)
+
+    def get_extra_features(self, df, tsymbol, path):
+        """
+        Values of extra_feature_names: DataFrame with these columns and a row for each row of df (micro gScores history).
+        path: stock's data directory. A value must be what was known on that date (no future data), and none can be missing.
+        """
+        return pd.DataFrame(index=df.index, columns=list(self.extra_feature_names), dtype=float)
+
+    def build_rules(self, df, weighted_gscores, risk_appetite):
+        """
+        Days on which the agent is allowed to buy or sell: (buy_signal, sell_signal, buy_cycle, sell_cycle), see build_rules().
+        """
+        return build_rules(df, weighted_gscores, risk_appetite)
+
+    def get_training_reward(self, env, action, idx, next_idx):
+        """
+        Reward for the action (index in env.get_action_types()) taken on day idx, given on day next_idx, the next day on which
+        there is something to decide. Called after the action so env has the new position; the last of env.trading_transactions
+        is the trade made by a buy or sell.
+        """
+        return env.get_discounted_reward(idx, next_idx)
+
+    def use_agent(self, env, agent_stats, rules_stats, skip_stats):
+        """
+        Whether the agent's action is the final one, given the out-of-sample results (otherwise the rules' action is).
+        Default: use the learned policy only if it beats the static rules out-of-sample and its skipped rule actions
+        have helped on average (if none are scored yet, profit comparison decides).
+        """
+        better = (compare_profits(agent_stats, rules_stats) == 'Better')
+        skip_edge_ok = ((skip_stats['Skips_Scored'] == 0) or (skip_stats['Skip_Edge_Avg_Pct'] > 0))
+        return (better and skip_edge_ok)
+
+    def get_environment_class(self):
+        #SPOT_environment or its subclass (e.g. for different position or cash management)
+        return SPOT_environment
+
+    def get_agent_class(self):
+        #SPOT_agent or its subclass (e.g. for a different network or training parameters)
+        return SPOT_agent
+
+def get_default_settings():
+    return SPOTSettings()
 
 class SPOTDataError(Exception):
     #Raised when a ticker's gScores data can't be used, so a watchlist run can skip it and continue
@@ -169,8 +246,10 @@ def build_rules(df, weighted_gscores, risk_appetite):
 class SPOT_environment(gym.Env):
     metadata = {'render_modes': []}
 
-    def __init__(self, tsymbol, risk_appetite, max_cash=MAX_DOLLARS_PER_STOCK, train_end_date=None, test_days=TEST_TRADING_DAYS):
-        if (risk_appetite not in trading_profiles):
+    def __init__(self, tsymbol, risk_appetite, max_cash=MAX_DOLLARS_PER_STOCK, train_end_date=None, test_days=TEST_TRADING_DAYS, settings=None):
+        self.settings = settings if (settings is not None) else get_default_settings()
+        self.gamma = self.settings.get_gamma()
+        if (risk_appetite not in self.settings.trading_profiles):
             raise ValueError(f'Unsupported trading profile: {risk_appetite}')
 
         self.risk_appetite = risk_appetite
@@ -343,7 +422,7 @@ class SPOT_environment(gym.Env):
         if (self.start_buy_index < 0):
             return 0.0
 
-        discounted_change = ((self.discounted_changes[end_idx] - self.discounted_changes[start_idx])/(GAMMA**start_idx))
+        discounted_change = ((self.discounted_changes[end_idx] - self.discounted_changes[start_idx])/(self.gamma**start_idx))
         return (self.pos_qty*discounted_change*100)/self.max_cash/10
 
     def move_to_day(self, idx):
@@ -379,7 +458,9 @@ class SPOT_environment(gym.Env):
             raise SPOTDataError(f'Micro and weighted gScores history lengths differ for {tsymbol}. Please rerun gScore historian tool')
 
         #Filter out parts not needed for RL
-        self.SPOT_vals = df.drop(NON_FEATURE_COLUMNS, axis=1, errors='ignore')
+        self.SPOT_vals = df.drop(self.settings.non_feature_columns, axis=1, errors='ignore')
+        if self.settings.extra_feature_names:
+            self.SPOT_vals = pd.concat([self.SPOT_vals, self.get_extra_features(df, tsymbol, path / f'{tsymbol}')], axis=1)
         self.feature_cols = list(self.SPOT_vals.columns)
         vals_np = self.SPOT_vals.to_numpy(dtype=np.float32, copy=True)
         self.num_rows = len(vals_np)
@@ -387,14 +468,14 @@ class SPOT_environment(gym.Env):
         self.obs_matrix = np.hstack([vals_np, np.zeros((self.num_rows, 1), dtype=np.float32)])
 
         #Precompute rules
-        self.buy_signal, self.sell_signal, self.buy_cycle, self.sell_cycle = build_rules(df, weighted_gscore.Weighted_gScores, self.risk_appetite)
+        self.buy_signal, self.sell_signal, self.buy_cycle, self.sell_cycle = self.settings.build_rules(df, weighted_gscore.Weighted_gScores, self.risk_appetite)
 
         #Price history corresponding to steps
         self.prices = np.asarray(df.Close, dtype=float)
         #Days on which the rules may allow something other than Hold
         self.signal_days = np.flatnonzero(self.buy_signal | self.sell_signal)
         #Running total of discounted daily price changes (see get_discounted_reward)
-        self.discounted_changes = np.append(0.0, np.cumsum(np.diff(self.prices)*(GAMMA**np.arange(self.num_rows - 1))))
+        self.discounted_changes = np.append(0.0, np.cumsum(np.diff(self.prices)*(self.gamma**np.arange(self.num_rows - 1))))
         #Get the dates for testing
         self.Dates = np.asarray(df.Date)
         #Need min/max for gymnasium
@@ -407,6 +488,18 @@ class SPOT_environment(gym.Env):
         #Trade transactions
         self.trading_transactions = []
         self._last_valid_actions = np.array([False, True, False], dtype=bool)
+
+    def get_extra_features(self, df, tsymbol, path):
+        names = list(self.settings.extra_feature_names)
+        features = self.settings.get_extra_features(df, tsymbol, path)
+        if ((list(features.columns) != names) or (len(features) != len(df))):
+            raise SPOTDataError(f'Extra features for {tsymbol} do not match their names or the gScores history')
+
+        features = features.reset_index(drop=True).astype(float)
+        #A missing value would make all the network's outputs invalid
+        if (not np.isfinite(features.to_numpy()).all()):
+            raise SPOTDataError(f'Extra features for {tsymbol} have missing values')
+        return features
 
     def init_train_test_split(self, train_end_date, test_days):
         n = self.num_rows
@@ -463,8 +556,8 @@ class SPOT_environment(gym.Env):
 
 #SPOT RL trading agent that interacts with SPOT trading
 class SPOT_agent():
-    def __init__(self, max_episodes, obs_dim, actions, q_network=None):
-        self.gamma = tf.constant(GAMMA, dtype=tf.float32)
+    def __init__(self, max_episodes, obs_dim, actions, q_network=None, gamma=GAMMA):
+        self.gamma = tf.constant(gamma, dtype=tf.float32)
         #Start with exploration
         self.epsilon = 1.0
         #Linear decay for balancing exploitation
@@ -618,19 +711,31 @@ class SPOT_agent():
 
         return action
 
-def get_model_paths(path, tsymbol, risk_appetite):
+def get_model_paths(path, tsymbol, risk_appetite, settings=None):
+    name = (settings if (settings is not None) else get_default_settings()).name
+    if name:
+        risk_appetite = f'{name}_{risk_appetite}'
     model_file = path / f'{tsymbol}/{tsymbol}_spot_rl_{risk_appetite}.keras'
     meta_file = path / f'{tsymbol}/{tsymbol}_spot_rl_{risk_appetite}_meta.json'
     return model_file, meta_file
 
-def make_env(tsymbol, risk_appetite, train_end_date=None, test_days=TEST_TRADING_DAYS):
-    if ('SPOT_trading' not in registry):
-        register(id='SPOT_trading', entry_point=f'{__name__}:SPOT_environment', max_episode_steps=None)
-    return gym.make('SPOT_trading', tsymbol=tsymbol, risk_appetite=risk_appetite, train_end_date=train_end_date, test_days=test_days)
+def create_environment(settings=None, **kwargs):
+    settings = settings if (settings is not None) else get_default_settings()
+    return settings.get_environment_class()(settings=settings, **kwargs)
 
-def load_saved_agent(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPISODES, test_days=TEST_TRADING_DAYS):
+def make_env(tsymbol, risk_appetite, train_end_date=None, test_days=TEST_TRADING_DAYS, settings=None):
+    if ('SPOT_trading' not in registry):
+        register(id='SPOT_trading', entry_point=f'{__name__}:create_environment', max_episode_steps=None)
+    return gym.make('SPOT_trading', tsymbol=tsymbol, risk_appetite=risk_appetite, train_end_date=train_end_date, test_days=test_days, settings=settings)
+
+def get_saved_horizon(meta):
+    #Models saved before this was configurable don't have it
+    return meta.get('horizon_days', GAMMA_HORIZON_DAYS)
+
+def load_saved_agent(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPISODES, test_days=TEST_TRADING_DAYS, settings=None):
     #Returns (agent, metadata, env) if a compatible saved model exists, else (None, None, None)
-    model_file, meta_file = get_model_paths(path, tsymbol, risk_appetite)
+    settings = settings if (settings is not None) else get_default_settings()
+    model_file, meta_file = get_model_paths(path, tsymbol, risk_appetite, settings)
     if ((not model_file.exists()) or (not meta_file.exists())):
         return None, None, None
 
@@ -641,7 +746,7 @@ def load_saved_agent(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPI
         print(f'{tsymbol}: Unreadable RL model metadata for {risk_appetite} profile; retraining')
         return None, None, None
 
-    if (meta.get('model_version') != RL_MODEL_VERSION):
+    if (meta.get('model_version') != settings.model_version):
         print(f'{tsymbol}: Saved RL model for {risk_appetite} profile is from an older version; retraining')
         return None, None, None
 
@@ -650,8 +755,12 @@ def load_saved_agent(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPI
         print(f"{tsymbol}: Training settings changed for {risk_appetite} profile (episodes {meta.get('max_episodes')} -> {max_episodes}, test_days {meta.get('test_days')} -> {test_days}); retraining")
         return None, None, None
 
+    if (get_saved_horizon(meta) != settings.horizon_days):
+        print(f'{tsymbol}: Days ahead changed for {risk_appetite} profile ({get_saved_horizon(meta)} -> {settings.horizon_days}); retraining')
+        return None, None, None
+
     #Make sure saved model is still compatible with current data (feature columns)
-    spot_trading_env = make_env(tsymbol, risk_appetite, train_end_date=meta['train_end_date'])
+    spot_trading_env = make_env(tsymbol, risk_appetite, train_end_date=meta['train_end_date'], settings=settings)
     if (spot_trading_env.unwrapped.get_feature_names() != meta.get('features')):
         print(f'{tsymbol}: gScore features changed since RL model for {risk_appetite} profile was trained; retraining')
         return None, None, None
@@ -659,16 +768,18 @@ def load_saved_agent(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPI
     #Inference only so optimizer state is not needed
     q_network = load_model(model_file, compile=False)
     obs_dim = spot_trading_env.unwrapped.observation_space.shape
-    agent = SPOT_agent(max_episodes=1, obs_dim=obs_dim, actions=spot_trading_env.unwrapped.get_action_types(), q_network=q_network)
+    agent = settings.get_agent_class()(max_episodes=1, obs_dim=obs_dim, actions=spot_trading_env.unwrapped.get_action_types(), q_network=q_network, gamma=settings.get_gamma())
     #Inference only
     agent.epsilon = 0.0
     return agent, meta, spot_trading_env
 
-def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPISODES, test_days=TEST_TRADING_DAYS):
+def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_EPISODES, test_days=TEST_TRADING_DAYS, settings=None):
+    settings = settings if (settings is not None) else get_default_settings()
+
     #Clear Keras session to avoid ballooning system RAM usage
     tf.keras.backend.clear_session()
 
-    spot_trading_env = make_env(tsymbol, risk_appetite, test_days=test_days)
+    spot_trading_env = make_env(tsymbol, risk_appetite, test_days=test_days, settings=settings)
     env = spot_trading_env.unwrapped
 
     if (not env.has_sufficient_training_data()):
@@ -679,7 +790,7 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
 
     obs_dim = env.observation_space.shape
     action_types = env.get_action_types()
-    spot_trading_agent = SPOT_agent(max_episodes=max_episodes, obs_dim=obs_dim, actions=action_types)
+    spot_trading_agent = settings.get_agent_class()(max_episodes=max_episodes, obs_dim=obs_dim, actions=action_types, gamma=env.gamma)
 
     #Create dataframe to save trade transactions across all episodes
     columns = list(gut.get_trading_bt_columns())
@@ -710,8 +821,8 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
             #The next decision may be after this episode (but always in training data): its value is still relevant since
             #the end of an episode is a time limit, not a terminal state
             next_idx, next_valid_actions = env.find_next_decision((idx + 1), (env.train_end_index - 1))
-            reward = env.get_discounted_reward(idx, next_idx)
-            next_discount = GAMMA**(next_idx - idx - 1) #For days after the first one, which is discounted in training
+            reward = settings.get_training_reward(env, action, idx, next_idx)
+            next_discount = env.gamma**(next_idx - idx - 1) #For days after the first one, which is discounted in training
             spot_trading_agent.save_state_transitions(curr_state, action, reward, env.get_observation(next_idx), next_discount, next_valid_actions)
 
             #Accumulate rewards (not discounted) in this episode
@@ -742,9 +853,9 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
     df_episodes_trade_transactions.to_csv(path / f'{tsymbol}/{tsymbol}_rl_episodes_info_{risk_appetite}_profile.csv')
 
     #Save trained model and metadata so subsequent runs don't need to retrain
-    model_file, meta_file = get_model_paths(path, tsymbol, risk_appetite)
+    model_file, meta_file = get_model_paths(path, tsymbol, risk_appetite, settings)
     spot_trading_agent.q_learner_network.save(model_file)
-    meta = {'model_version': RL_MODEL_VERSION, 'ticker': tsymbol, 'risk_appetite': risk_appetite, 'train_end_date': env.train_end_date, 'max_episodes': max_episodes, 'test_days': test_days, 'features': env.get_feature_names(), 'trained_on': time.strftime('%Y-%m-%d %H:%M:%S')}
+    meta = {'model_version': settings.model_version, 'horizon_days': settings.horizon_days, 'ticker': tsymbol, 'risk_appetite': risk_appetite, 'train_end_date': env.train_end_date, 'max_episodes': max_episodes, 'test_days': test_days, 'features': env.get_feature_names(), 'trained_on': time.strftime('%Y-%m-%d %H:%M:%S')}
     with open(meta_file, 'w') as f:
         json.dump(meta, f, indent=2)
 
@@ -754,39 +865,41 @@ def spot_agent_training(tsymbol, path, risk_appetite, max_episodes=MAX_TRAINING_
     spot_trading_agent.epsilon = 0.0
     return spot_trading_agent, meta, spot_trading_env
 
-def has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days):
+def has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days, settings=None):
     #Same checks as load_saved_agent without loading the model and the history
-    model_file, meta_file = get_model_paths(path, tsymbol, risk_appetite)
+    settings = settings if (settings is not None) else get_default_settings()
+    model_file, meta_file = get_model_paths(path, tsymbol, risk_appetite, settings)
     try:
         with open(meta_file) as f:
             meta = json.load(f)
         columns = pd.read_csv(path / f'{tsymbol}/{tsymbol}_micro_gscores.csv', index_col='Unnamed: 0', nrows=0).columns
     except (OSError, ValueError):
         return False
-    features = [column for column in columns if (column not in NON_FEATURE_COLUMNS)] + ['have_bought']
-    return (model_file.exists() and (meta.get('features') == features) and (meta.get('model_version') == RL_MODEL_VERSION) and (meta.get('max_episodes') == max_episodes) and (meta.get('test_days') == test_days))
+    features = [column for column in columns if (column not in settings.non_feature_columns)] + list(settings.extra_feature_names) + ['have_bought']
+    return (model_file.exists() and (meta.get('features') == features) and (meta.get('model_version') == settings.model_version) and (get_saved_horizon(meta) == settings.horizon_days) and (meta.get('max_episodes') == max_episodes) and (meta.get('test_days') == test_days))
 
-def train_ticker(tsymbol, max_episodes, test_days, retrain):
+def train_ticker(tsymbol, max_episodes, test_days, retrain, settings=None):
     #Runs in a child process. Trained models are saved for the parent process to use
     #One process per CPU so TensorFlow shouldn't use more than one thread in each
     tf.config.threading.set_intra_op_parallelism_threads(1)
     tf.config.threading.set_inter_op_parallelism_threads(1)
 
+    settings = settings if (settings is not None) else get_default_settings()
     path = gut.get_tickers_dir()
     try:
-        for risk_appetite in trading_profiles:
-            if (retrain or (not has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days))):
-                spot_agent_training(tsymbol, path, risk_appetite, max_episodes=max_episodes, test_days=test_days)
+        for risk_appetite in settings.trading_profiles:
+            if (retrain or (not has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days, settings))):
+                spot_agent_training(tsymbol, path, risk_appetite, max_episodes=max_episodes, test_days=test_days, settings=settings)
     except SPOTDataError as e:
         print(f'{tsymbol}: Skipping. {e}')
 
-def train_tickers_in_parallel(symbols, path, max_episodes, test_days, retrain):
+def train_tickers_in_parallel(symbols, path, max_episodes, test_days, retrain, settings):
     #Train the tickers that need it, each in its own process. Returns (tickers trained here, tickers that failed)
     to_train = []
     for tsymbol in dict.fromkeys(symbols):
         #Tickers without gScores are reported when their turn comes
         if ((path / f'{tsymbol}/{tsymbol}_micro_gscores.csv').exists() and
-            (retrain or (not all(has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days) for risk_appetite in trading_profiles)))):
+            (retrain or (not all(has_current_model(tsymbol, path, risk_appetite, max_episodes, test_days, settings) for risk_appetite in settings.trading_profiles)))):
             to_train.append(tsymbol)
 
     if (len(to_train) < 2):
@@ -794,7 +907,7 @@ def train_tickers_in_parallel(symbols, path, max_episodes, test_days, retrain):
         return set(), set()
 
     print(f'Training {len(to_train)} tickers using up to {gut.get_usable_cpu_count()} processes\n', flush=True)
-    failed = gut.run_jobs_in_parallel([(tsymbol, train_ticker, (tsymbol, max_episodes, test_days, retrain)) for tsymbol in to_train])
+    failed = gut.run_jobs_in_parallel([(tsymbol, train_ticker, (tsymbol, max_episodes, test_days, retrain, settings)) for tsymbol in to_train])
     return set(to_train), set(failed)
 
 def measure_swings(buy_cycle, sell_cycle, start_index, end_index):
@@ -910,11 +1023,18 @@ def score_skips(env, skips, end_index, horizon=GAMMA_HORIZON_DAYS):
 
     return stats, pd.DataFrame(rows, columns=['Date', 'Skipped', 'Price', price_col, return_col, 'Edge_Pct', 'Outcome'])
 
-def spot_agent_run(tsymbol, path, risk_appetite, agent, meta, spot_trading_env=None):
+def compare_profits(agent_stats, rules_stats):
+    profit_diff = (agent_stats['Agent_Profit'] - rules_stats['Rules_Profit'])
+    if (abs(profit_diff) < 0.01):
+        return 'Same'
+    return 'Better' if (profit_diff > 0) else 'Worse'
+
+def spot_agent_run(tsymbol, path, risk_appetite, agent, meta, spot_trading_env=None, settings=None):
     #Out-of-sample test over all data after the training period for both the trained agent (greedy, no learning)
     #and the rules-only baseline. Also gives suggestions for the latest trading day.
+    settings = settings if (settings is not None) else get_default_settings()
     if (spot_trading_env is None):
-        spot_trading_env = make_env(tsymbol, risk_appetite, train_end_date=meta['train_end_date'])
+        spot_trading_env = make_env(tsymbol, risk_appetite, train_end_date=meta['train_end_date'], settings=settings)
     env = spot_trading_env.unwrapped
     start_index = env.train_end_index
     end_index = env.num_rows
@@ -922,18 +1042,10 @@ def spot_agent_run(tsymbol, path, risk_appetite, agent, meta, spot_trading_env=N
     agent_policy = lambda state, valid_actions: agent.default_policy(state, valid_actions)
     agent_stats, agent_transactions, agent_skips = run_policy(spot_trading_env, start_index, end_index, agent_policy, 'Agent')
     rules_stats, rules_transactions, _ = run_policy(spot_trading_env, start_index, end_index, rules_only_policy, 'Rules')
-    skip_stats, df_skips = score_skips(env, agent_skips, end_index)
+    skip_stats, df_skips = score_skips(env, agent_skips, end_index, horizon=settings.horizon_days)
 
-    profit_diff = (agent_stats['Agent_Profit'] - rules_stats['Rules_Profit'])
-    if (abs(profit_diff) < 0.01):
-        agent_vs_rules = 'Same'
-    else:
-        agent_vs_rules = 'Better' if (profit_diff > 0) else 'Worse'
-
-    #Use the learned policy for the daily decision only if it beats the static rules out-of-sample
-    #and its skipped rule actions have helped on average (if none are scored yet, profit comparison decides)
-    skip_edge_ok = ((skip_stats['Skips_Scored'] == 0) or (skip_stats['Skip_Edge_Avg_Pct'] > 0))
-    decision_source = 'Agent' if ((agent_vs_rules == 'Better') and skip_edge_ok) else 'Rules'
+    agent_vs_rules = compare_profits(agent_stats, rules_stats)
+    decision_source = 'Agent' if settings.use_agent(env, agent_stats, rules_stats, skip_stats) else 'Rules'
 
     last_price = env.prices[last_index]
     buy_and_hold_pct = ((last_price - env.prices[start_index])*100/env.prices[start_index])
@@ -972,7 +1084,7 @@ def format_action(summary, prefix):
     action = summary[prefix+'_Action']
     return action if (action == 'Hold') else f"{action} {summary[prefix+'_Quantity']}"
 
-def print_summary(summary, print_swings):
+def print_summary(summary, print_swings, horizon=GAMMA_HORIZON_DAYS):
     s = summary
     if print_swings:
         line = f"{s['Ticker']} swings in gScores history: {s['Swings']}"
@@ -989,32 +1101,31 @@ def print_summary(summary, print_swings):
     print(f"  Test {s['Test_Start']}..{s['Date']} ({s['Test_Days']} days), agent vs rules: {s['Agent_vs_Rules']}, buy & hold {s['Buy_Hold_Pct']}%")
     print('  ' + format_policy_line(s, 'Agent'))
     print('  ' + format_policy_line(s, 'Rules'))
-    line = f"  Agent skips: {s['Skipped_Buys']} buys, {s['Skipped_Sells']} sells, {s['Skips_Scored']} scored ({GAMMA_HORIZON_DAYS}d)"
+    line = f"  Agent skips: {s['Skipped_Buys']} buys, {s['Skipped_Sells']} sells, {s['Skips_Scored']} scored ({horizon}d)"
     if s['Skips_Scored']:
         line += f", good {s['Skip_Good_Pct']}%, avg edge {s['Skip_Edge_Avg_Pct']}%"
     print(line)
 
-def main():
-    parser = argparse.ArgumentParser(description='Gammath SPOT RL trading agent. For each stock in the watchlist, trains (once) on older gScores history, tests on the most recent held-out period and recommends an action for the latest trading day.')
-    parser.add_argument("watchlist", help="A CSV file as watchlist. e.g. sample_watchlist.csv")
-    parser.add_argument("--retrain", action='store_true', help="Force retraining even if a saved model exists")
-    parser.add_argument("--episodes", type=int, default=MAX_TRAINING_EPISODES, help=f"Training episodes (default {MAX_TRAINING_EPISODES})")
-    parser.add_argument("--test_days", type=int, default=TEST_TRADING_DAYS, help=f"Most recent trading days held out for testing when (re)training (default {TEST_TRADING_DAYS})")
-    args = parser.parse_args()
-
+def run_simulator(watchlist, max_episodes=MAX_TRAINING_EPISODES, test_days=TEST_TRADING_DAYS, retrain=False, settings=None):
+    """
+    Train (if needed), test and get the latest day's action for each stock in the watchlist.
+    settings: SPOTSettings instance (default: get_default_settings())
+    Returns the summaries saved in <watchlist>_rl_signals.csv (list of a dict for each stock and trading profile).
+    """
     try:
-        watch_list = pd.read_csv(args.watchlist)
+        watch_list = pd.read_csv(watchlist)
         symbols = [str(sym).strip().upper() for sym in watch_list['Symbol'].dropna()]
     except (OSError, ValueError, KeyError):
         print('ERROR: Failed to read watchlist. See sample_watchlist.csv for example')
         sys.exit(-1)
 
+    settings = settings if (settings is not None) else get_default_settings()
     path = gut.get_tickers_dir()
     summaries = []
 
     print('\nStart Time: ', time.strftime('%x %X'), '\n')
 
-    trained, failed = train_tickers_in_parallel(symbols, path, args.episodes, args.test_days, args.retrain)
+    trained, failed = train_tickers_in_parallel(symbols, path, max_episodes, test_days, retrain, settings)
 
     for tsymbol in symbols:
         if (tsymbol in failed):
@@ -1023,22 +1134,22 @@ def main():
 
         ticker_summaries = []
         try:
-            for risk_appetite in trading_profiles:
-                agent, meta, spot_trading_env = (None, None, None) if (args.retrain and (tsymbol not in trained)) else load_saved_agent(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
+            for risk_appetite in settings.trading_profiles:
+                agent, meta, spot_trading_env = (None, None, None) if (retrain and (tsymbol not in trained)) else load_saved_agent(tsymbol, path, risk_appetite, max_episodes=max_episodes, test_days=test_days, settings=settings)
 
                 if (agent is None):
                     if (tsymbol in trained):
                         #Insufficient history (already reported by the training process)
                         continue
-                    agent, meta, spot_trading_env = spot_agent_training(tsymbol, path, risk_appetite, max_episodes=args.episodes, test_days=args.test_days)
+                    agent, meta, spot_trading_env = spot_agent_training(tsymbol, path, risk_appetite, max_episodes=max_episodes, test_days=test_days, settings=settings)
                     if (agent is None):
                         continue
                 else:
                     print(f'{tsymbol}: Using saved RL model for {risk_appetite} profile (trained on data up to {meta["train_end_date"]})')
 
-                summary = spot_agent_run(tsymbol, path, risk_appetite, agent, meta, spot_trading_env=spot_trading_env)
+                summary = spot_agent_run(tsymbol, path, risk_appetite, agent, meta, spot_trading_env=spot_trading_env, settings=settings)
                 #Swing timing doesn't depend on profile so print it once per ticker
-                print_summary(summary, print_swings=(not ticker_summaries))
+                print_summary(summary, print_swings=(not ticker_summaries), horizon=settings.horizon_days)
                 ticker_summaries.append(summary)
         except SPOTDataError as e:
             print(f'{tsymbol}: Skipping. {e}')
@@ -1049,10 +1160,22 @@ def main():
 
     #Watchlist level summary for daily review e.g. tickers/sample_watchlist_rl_signals.csv
     if summaries:
-        watchlist_name = os.path.splitext(os.path.basename(args.watchlist))[0]
+        watchlist_name = os.path.splitext(os.path.basename(watchlist))[0]
         pd.DataFrame(summaries).to_csv(path / f'{watchlist_name}_rl_signals.csv', index=False)
 
     print('\nEnd Time: ', time.strftime('%x %X'), '\n')
+    return summaries
+
+def main(settings=None):
+    #settings: SPOTSettings instance (default: get_default_settings())
+    parser = argparse.ArgumentParser(description='Gammath SPOT RL trading agent. For each stock in the watchlist, trains (once) on older gScores history, tests on the most recent held-out period and recommends an action for the latest trading day.')
+    parser.add_argument("watchlist", help="A CSV file as watchlist. e.g. sample_watchlist.csv")
+    parser.add_argument("--retrain", action='store_true', help="Force retraining even if a saved model exists")
+    parser.add_argument("--episodes", type=int, default=MAX_TRAINING_EPISODES, help=f"Training episodes (default {MAX_TRAINING_EPISODES})")
+    parser.add_argument("--test_days", type=int, default=TEST_TRADING_DAYS, help=f"Most recent trading days held out for testing when (re)training (default {TEST_TRADING_DAYS})")
+    args = parser.parse_args()
+
+    run_simulator(args.watchlist, args.episodes, args.test_days, args.retrain, settings)
 
 if __name__ == '__main__':
     main()
